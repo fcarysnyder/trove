@@ -12,7 +12,7 @@ export interface Turn {
   state: 'queued' | 'running' | 'done';
   result?: string; steps: Step[]; paths: string[]; batch?: Activity;
 }
-export interface Divider { type: 'divider'; id: string; at: string; text: string }
+export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean }
 export type FeedItem = Turn | Divider;
 
 /** The prompt Trove starts its agent with: setup, not a turn of work. */
@@ -89,7 +89,8 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       if (open) { close(open, e.at); open = null; }
       setup = false;
       divider(e, `${e.text} detached`);
-    } else if (e.kind === 'attach') divider(e, `${e.text} attached`);
+    } else if (e.kind === 'login') out.push({ type: 'divider', id: e.id, at: e.at, text: `${e.text.charAt(0).toUpperCase()}${e.text.slice(1)} needs you to sign in`, login: true });
+    else if (e.kind === 'attach') divider(e, `${e.text} attached`);
     else if (e.kind === 'event') divider(e, /^pr \w+:/.test(e.text) ? 'Asked for a pull request' : e.text);
   }
   return out;

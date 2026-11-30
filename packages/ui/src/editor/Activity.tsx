@@ -2,9 +2,10 @@
 // this shows what each turn did. A row opens to the comments it was sent, its steps and its full result.
 import { AGENT_MODES, type Activity, type AgentMode, type Batch } from '@trove/core/types';
 import { marked } from '@trove/core/marked';
-import { AtSign, Bot, Check, ChevronRight, FilePen, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
+import { AtSign, Bot, LogIn, Check, ChevronRight, FilePen, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Spinner } from '@/components/ui/spinner';
@@ -115,6 +116,16 @@ const TONES = { done: 'bg-muted text-muted-foreground', running: 'bg-primary/15 
 const BADGES = { running: 'border-primary/25 bg-primary/10 text-primary', queued: 'bg-muted/50 text-muted-foreground', interrupted: 'border-destructive/25 bg-destructive/10 text-destructive' };
 
 function DividerRow({ d }: { d: Divider }) {
+  const pty = !!window.trove?.pty;
+  if (d.login) return (
+    <Event id={d.id} node={<span className={cn(NODE, 'bg-dirty/15 text-dirty')}><LogIn aria-hidden /></span>}>
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <span className="truncate text-[13px] font-medium text-foreground">{d.text}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(d.at)}</span>
+      </div>
+      <p className="mt-0.5 text-xs text-muted-foreground">Run <code className="font-mono">/login</code> in the terminal, then restart the agent.</p>
+      {pty && <Button variant="outline" size="sm" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
+    </Event>
+  );
   const Icon = d.text.endsWith(' detached') ? Unplug : d.text.endsWith(' attached') ? Plug : Bot;
   return (
     <Event id={d.id} node={<span className={cn(NODE, 'border text-muted-foreground')}><Icon aria-hidden /></span>}>
@@ -131,7 +142,8 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   const elapsed = useElapsed(running ? t.at : null);
   const title = t.source === 'chat' ? firstLine(t.title) || t.title : t.title;
   const tone = running ? 'running' : t.state === 'running' ? 'interrupted' : t.state === 'queued' ? 'queued' : 'done';
-  const status = tone === 'running' ? 'Working' : tone === 'interrupted' ? 'Interrupted' : tone === 'queued' ? (live ? 'Queued' : `Waiting for ${n.agent}`) : null;
+  const signedOut = useStore((s) => s.source?.agentInfo?.waiting === 'login');
+  const status = tone === 'running' ? 'Working' : tone === 'interrupted' ? 'Interrupted' : tone === 'queued' ? (signedOut ? 'Waiting for sign-in' : live ? 'Queued' : `Waiting for ${n.agent}`) : null;
   const said = t.result ? firstLine(t.result) : '';
   const more = !!t.batch || t.steps.length > 0 || (!!t.result && said !== t.result.trim());
   const took = running ? elapsed : t.endedAt && t.endedAt !== t.at && t.source !== 'edit' ? span(t.at, t.endedAt) : '';

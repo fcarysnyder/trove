@@ -640,6 +640,7 @@ export function createApp(o: AppOptions): App {
         const body = reply?.trim().slice(0, 20000);
         note('end', '', { from: 'agent', ...(body ? { body } : {}) });
       }
+      if (kind === 'login' && signal.waiting !== 'login') note('login', agentInfo().label);
       if (kind === 'working') unwait();
       else signal = { waiting: kind, ...(text?.trim() ? { text: text.trim().slice(0, 200) } : {}), since: new Date().toISOString() };
       return [200, agentInfo()];

@@ -206,7 +206,7 @@ export interface Activity {
   id: string;
   at: string;
   // prompt, step and end are one agent turn as its hooks report it: what started it, each tool call, and its last message.
-  kind: 'batch' | 'release' | 'question' | 'reply' | 'attach' | 'detach' | 'event' | 'message' | 'prompt' | 'step' | 'end' | 'edit'; // edit: the user saved their own change to `text`, a path
+  kind: 'batch' | 'release' | 'question' | 'reply' | 'attach' | 'detach' | 'event' | 'message' | 'prompt' | 'step' | 'end' | 'edit' | 'login'; // login: the agent was signed out; `text` is its label // edit: the user saved their own change to `text`, a path
   text: string;
   paths?: string[];
   comments?: number;

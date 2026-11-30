@@ -44,6 +44,11 @@ it('names each row by what started it', () => {
   expect(list.map((t) => [t.source, t.title])).toEqual([['chat', 'Shorten it'], ['quote', 'make this shorter'], ['comment', '2 comments on a.md'], ['explain', 'Explain in b.md'], ['edit', 'Edited a.md']]);
 });
 
+it('shows a sign-out as its own event', () => {
+  const [d] = turnsOf([e('login', 'Claude')]);
+  expect(d).toMatchObject({ type: 'divider', login: true, text: 'Claude needs you to sign in' });
+});
+
 it('firstLine takes the first sentence without markdown', () => {
   expect(firstLine('**Cut** the intro. Kept the rest.\n\nMore')).toBe('Cut the intro.');
 });

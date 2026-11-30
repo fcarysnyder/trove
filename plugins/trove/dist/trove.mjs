@@ -2579,6 +2579,7 @@ function createApp(o) {
         const body = reply?.trim().slice(0, 2e4);
         note("end", "", { from: "agent", ...body ? { body } : {} });
       }
+      if (kind === "login" && signal2.waiting !== "login") note("login", agentInfo().label);
       if (kind === "working") unwait();
       else signal2 = { waiting: kind, ...text?.trim() ? { text: text.trim().slice(0, 200) } : {}, since: (/* @__PURE__ */ new Date()).toISOString() };
       return [200, agentInfo()];
