@@ -104,10 +104,22 @@ export function show(file: FileResponse) {
 export const showInFolder = (path: string) => api('reveal', { path }).catch((e: Error) => toast.error(e.message));
 
 export async function reveal(path: string) {
-  const dir = path.split('/').slice(0, -1).join('/');
-  set((s) => ({ closedDirs: s.closedDirs.filter((d) => d !== dir) }));
+  // Every folder above it opens, the root ('') included.
+  const above = (d: string) => d === '' || path.startsWith(`${d}/`);
+  set((s) => ({ closedDirs: s.closedDirs.filter((d) => !above(d)) }));
   await open(path);
   requestAnimationFrame(() => document.querySelector('[data-tree-row][aria-current]')?.scrollIntoView({ block: 'nearest' }));
+}
+
+/** Open `path` and flash the blocks Show new marks as changed, the agent's first (an Activity turn's edits). */
+export async function showEdits(path: string) {
+  await reveal(path);
+  await new Promise((r) => setTimeout(r, 250)); // the document and its change bars render
+  const bars = [...document.querySelectorAll('#doc .chg.agent')];
+  const blocks = (bars.length ? bars : [...document.querySelectorAll('#doc .chg')]).map((b) => b.parentElement).filter(Boolean) as Element[];
+  blocks[0]?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const doc = document.getElementById('doc');
+  if (doc) { doc.classList.remove('flash-edits'); void doc.offsetWidth; doc.classList.add('flash-edits'); } // the tints brighten, then fade back
 }
 
 /** Next or previous in the visible list, skipped files passed over; works when the open file just left the view. */
@@ -513,17 +525,6 @@ export async function init() {
 export async function loadActivity() {
   const res = await optional<ActivityResponse>('activity').catch(() => undefined);
   if (res !== undefined && JSON.stringify(res?.entries ?? []) !== JSON.stringify(get().activity)) set({ activity: res?.entries ?? [] });
-}
-/** A message to the agent from History, new or a reply; it reaches the agent as one events-log line. False when it failed (a toast says why). */
-export async function sendMessage(body: MessageBody) {
-  try {
-    await api('message', body);
-  } catch (e) {
-    toast(errText(e));
-    return false;
-  }
-  await loadActivity();
-  return true;
 }
 /** The attached agent changes under the page (`trove attach`, `detach`): its colour and name follow. */
 async function loadSource() {

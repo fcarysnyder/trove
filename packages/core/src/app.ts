@@ -145,12 +145,15 @@ export function createApp(o: AppOptions): App {
   // What the agent waits on the user for, from its hooks or the desktop's terminal (POST /api/signal). Memory only.
   let signal: { waiting: AgentWaiting | null; text?: string; since: string | null } = { waiting: null, since: null };
   const unwait = () => { signal = { waiting: null, since: new Date().toISOString() }; };
+  // The tool calls in flight (PreToolUse), by tool_use_id; memory only. One that never reports back (Esc, a denied
+  // permission) stays until the turn ends, the next prompt, or the terminal sees Esc.
+  const flying = new Map<string, { tool: string; text: string; at: string; agent?: string }>();
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
   const agentInfo = (): AgentInfo => ({
     ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
-    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since,
+    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(flying.size ? { now: [...flying.values()] } : {}),
   });
   const Who = () => { const l = agentInfo().label; return l[0].toUpperCase() + l.slice(1); };
   const BUSY = (): Result => [409, { error: `${Who()} is working on this file` }];
@@ -161,7 +164,7 @@ export function createApp(o: AppOptions): App {
   const REJECTED: Result = [409, { error: 'Rejected: restore it first' }];
   // What the agent drawer lists, newest last, kept in activity.jsonl so History survives a restart. An
   // entry written again (a release that gets the agent's note later) is a second line with the same id.
-  const KEEP = 200;
+  const KEEP = 600; // turns log a line per tool call
   const activity: Activity[] = [];
   const persist = (e: Activity) => appendFileSync(files.activity, `${JSON.stringify(e)}\n`);
   const note = (kind: Activity['kind'], text: string, more: Partial<Activity> = {}) => {
@@ -176,14 +179,17 @@ export function createApp(o: AppOptions): App {
     for (const c of items) n[c.path as string] = (n[c.path as string] ?? 0) + 1;
     return n;
   };
-  const sentEntry = (b: { id: string; sentAt: string; items: { path: string | null }[] }): Activity =>
-    ({ id: b.id, at: b.sentAt, kind: 'batch', text: b.id, comments: b.items.length, paths: Object.keys(counts(b.items)), counts: counts(b.items) });
+  const explains = (items: { kind?: string }[]) => items.filter((c) => c.kind === 'explain').length;
+  const sentEntry = (b: { id: string; sentAt: string; items: { path: string | null; kind?: string }[] }): Activity =>
+    ({ id: b.id, at: b.sentAt, kind: 'batch', text: b.id, comments: b.items.length, explains: explains(b.items), paths: Object.keys(counts(b.items)), counts: counts(b.items) });
   // ponytail: both logs are read whole at start; trim activity.jsonl if it ever gets slow.
   // A later line with an entry's id replaces it (a re-written entry keeps its time, so its place); then the
   // batches log's sends that activity.jsonl lacks, which is all of them in an older state dir.
+  // A `{cleared}` line (Clear in Activity) drops everything before it, and the sends from before it.
   const byId = new Map<string, Activity>();
-  for (const e of jsonl(files.activity)) if (e?.id) byId.set(e.id, e);
-  for (const b of jsonl(files.batches)) if (b?.id && !byId.has(b.id)) byId.set(b.id, sentEntry(b));
+  let cleared = '';
+  for (const e of jsonl(files.activity)) if (e?.cleared) { byId.clear(); cleared = e.cleared; } else if (e?.id) byId.set(e.id, e);
+  for (const b of jsonl(files.batches)) if (b?.id && !byId.has(b.id) && b.sentAt > cleared) byId.set(b.id, sentEntry(b));
   activity.push(...[...byId.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(-KEEP));
 
   function list(): FileEntry[] {
@@ -246,7 +252,7 @@ export function createApp(o: AppOptions): App {
     if (hashOf(rel) !== w.hash) {
       updated.set(rel, w.text);
       versions?.notice(rel, w.text); // what it was at the send, if Trove had no copy yet
-      versions?.add(rel, 'agent', read(rel));
+      if (existsSync(join(top, rel))) versions?.add(rel, 'agent', read(rel)); // a file deleted while held has no new version
     }
     saveState();
     note('release', rel, { paths: [rel], ...said });
@@ -454,6 +460,7 @@ export function createApp(o: AppOptions): App {
       // Save never approves: an accepted file goes back to pending, and only Accept accepts.
       source.unstage(rel);
       write(rel, next);
+      note('edit', rel, { from: 'user', paths: [rel] });
       // A folder keeps versions instead of edit records: its Save is the whole file, and the version list is its undo.
       if (versions) return (versions.add(rel, 'user', next), setUnsaved(rel, null), [200, { hash: sha(next) }]);
       // One entry per block: a second Save of the same block keeps its original `before`.
@@ -532,7 +539,7 @@ export function createApp(o: AppOptions): App {
       const sentPaths = new Set(items.map((c) => c.path));
       const sentAt = new Date().toISOString();
       appendFileSync(files.batches, `${JSON.stringify({ id, sentAt, items })}\n`);
-      note('batch', id, { id, at: sentAt, comments: items.length, paths: [...sentPaths] as string[], counts: counts(items) });
+      note('batch', id, { id, at: sentAt, comments: items.length, explains: explains(items), paths: [...sentPaths] as string[], counts: counts(items) });
       resumed();
       saveDrafts(keep);
       // A notice, not the batch itself: a long line is cut short on its way to the agent.
@@ -622,13 +629,47 @@ export function createApp(o: AppOptions): App {
       return v ? [200, v] : [404, { error: 'no such version' }];
     },
         'GET /api/activity': () => (follow(), [200, { entries: activity }]),
+    'POST /api/activity/clear': () => {
+      activity.length = 0;
+      writeFileSync(files.activity, `${JSON.stringify({ cleared: new Date().toISOString() })}\n`);
+      return [200, { ok: true }];
+    },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
-    'POST /api/signal': (_, { kind, text }) => {
-      if (!['permission', 'question', 'idle', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle or working' }];
-      if (text !== undefined && typeof text !== 'string') return [400, { error: 'text is a string' }];
+    // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
+    'POST /api/signal': (_, { kind, text, reply, end, error }) => {
+      if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
+      if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
+      if (end === true) {
+        flying.clear();
+        const body = reply?.trim().slice(0, 20000);
+        note('end', '', { from: 'agent', ...(body ? { body } : {}), ...(error?.trim() ? { error: error.trim().slice(0, 300) } : {}) });
+      }
+      if (kind === 'login' && signal.waiting !== 'login') note('login', agentInfo().label);
       if (kind === 'working') unwait();
       else signal = { waiting: kind, ...(text?.trim() ? { text: text.trim().slice(0, 200) } : {}), since: new Date().toISOString() };
       return [200, agentInfo()];
+    },
+    // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use }) => {
+      const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
+      if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
+        || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string') || (use !== undefined && typeof use !== 'string'))
+        return [400, { error: 'event is prompt, step, start or cancel, text a string, a tool on start, added and removed counts, failed a boolean, error, agent and use strings' }];
+      // cancel: the terminal saw Esc, so whatever was in flight will not report back. It says nothing about the wait.
+      if (event === 'cancel') { flying.clear(); return [200, agentInfo()]; }
+      resumed();
+      if (event === 'start') {
+        if (flying.size >= 30) flying.delete(flying.keys().next().value!);
+        flying.set(use?.slice(0, 100) || `${tool}:${text}`, { tool: tool!.slice(0, 60), text: text.trim().slice(0, 500), at: new Date().toISOString(), ...(agent ? { agent: agent.slice(0, 60) } : {}) });
+        return [200, agentInfo()];
+      }
+      // A finished call ends only its own row; without an id (an older CLI), or on a prompt, all of them.
+      if (event === 'step' && use) flying.delete(use.slice(0, 100)); else flying.clear();
+      // A tool call finished, so its prompt was answered; a new prompt starts clean.
+      if (signal.waiting === 'permission' || signal.waiting === 'question') unwait();
+      const e = note(event, text.trim().slice(0, event === 'prompt' ? 4000 : 500), { ...(tool ? { tool: tool.slice(0, 60) } : {}), ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}),
+        ...(failed ? { failed: true } : {}), ...(typeof error === 'string' && error.trim() ? { error: error.trim().slice(0, 300) } : {}), ...(typeof agent === 'string' && agent ? { agent: agent.slice(0, 60) } : {}) });
+      return [200, e];
     },
     // `trove attach` / `trove detach`: who is on the other end of the loop. id null clears it.
     // The file in the system's file manager. Never a shell: the path is one argument.
@@ -656,6 +697,7 @@ export function createApp(o: AppOptions): App {
       agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id));
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
+      flying.clear();
       saveState();
       if (agent) note('attach', agent.label);
       return [200, agentInfo()];

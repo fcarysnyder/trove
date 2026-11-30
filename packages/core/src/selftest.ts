@@ -423,6 +423,11 @@ async function gitCase(temps: string[]) {
   const afterRestart = await restart();
   assert.equal((await get('/api/files', afterRestart.port)).body.files.find((f: any) => f.path === 'b.md')?.state, 'rejected', 'the backup survives a restart');
   await afterRestart.app.close();
+  assert.equal((await post('/api/activity/clear', {})).status, 200);
+  assert.equal((await get('/api/activity')).body.entries.length, 0, 'Clear empties Activity');
+  const cleared = await restart();
+  assert.equal((await get('/api/activity', cleared.port)).body.entries.length, 0, 'and earlier sends stay cleared after a restart');
+  await cleared.app.close();
   assert.equal((await post('/api/restore', { path: 'b.md' })).status, 200);
   assert.equal(readFileSync(join(root, 'b.md'), 'utf8'), bText);
   assert.equal((await get('/api/drafts')).body.drafts['b.md'][0].note, 'keep me', 'and its drafts come back');
@@ -629,6 +634,53 @@ async function agentCase(temps: string[]) {
   await call(port, 'POST', '/api/message', { text: 'Also this.' });
   assert.equal((await source()).agentInfo.waiting, 'question', 'but not a question');
   assert.equal((await signal({ kind: 'working' })).waiting, null);
+  // A turn as the hooks report it: its prompt, a tool call, and the Stop hook's last message.
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', reply: 7 })).status, 400);
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'nap', text: 'x' })).status, 400);
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', added: -1 })).status, 400);
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: ' Shorten it ' });
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit', added: 2, removed: 5 });
+  await signal({ kind: 'idle', reply: ' Shortened. ', end: true });
+  await signal({ kind: 'idle', reply: 'Not a turn end.' });
+  const turn = (await call(port, 'GET', '/api/activity')).body.entries.filter((e: any) => ['prompt', 'step', 'end'].includes(e.kind));
+  assert.deepEqual(turn.map((e: any) => [e.kind, e.text, e.tool, e.added, e.removed, e.body]),
+    [['prompt', 'Shorten it', undefined, undefined, undefined, undefined], ['step', 'a.md', 'Edit', 2, 5, undefined], ['end', '', undefined, undefined, undefined, 'Shortened.']]);
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'Again' });
+  await signal({ kind: 'idle', end: true, error: ' rate_limit ' });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.findLast((e: any) => e.kind === 'end').error, 'rate_limit');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'npm test', tool: 'Bash', failed: true, error: ' exit 1 ' });
+  const failedStep = (await call(port, 'GET', '/api/activity')).body.entries.at(-1);
+  assert.deepEqual([failedStep.failed, failedStep.error], [true, 'exit 1']);
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'step', text: 'x', failed: 'yes' })).status, 400);
+  // PreToolUse: the call in flight is memory only, on agentInfo.now until a step ends it; a start logs nothing.
+  const entriesBefore = (await call(port, 'GET', '/api/activity')).body.entries.length;
+  const started = await call(port, 'POST', '/api/turn', { event: 'start', text: 'npm test', tool: 'Bash' });
+  assert.equal(started.body.now[0].tool, 'Bash');
+  assert.equal((await source()).agentInfo.now[0].text, 'npm test');
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.length, entriesBefore, 'a start logs nothing');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit', added: 1, removed: 0 });
+  assert.equal((await source()).agentInfo.now, undefined, 'a step without an id ends them all');
+  // Parallel calls, each by its tool_use_id: one finishing ends only its own row; Esc in the terminal ends the rest.
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'a.md', tool: 'Read', use: 't1' });
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'pnpm test', tool: 'Bash', use: 't2', agent: 'Explore' });
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Read', use: 't1' });
+  assert.deepEqual((await source()).agentInfo.now.map((n: any) => [n.tool, n.agent]), [['Bash', 'Explore']], 'the other call is still in flight');
+  await signal({ kind: 'idle' });
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'cancel', text: '' })).body.now, undefined);
+  assert.equal((await source()).agentInfo.waiting, 'idle', 'Esc ends the rows, not the wait');
+  await signal({ kind: 'working' });
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'start', text: 'x' })).status, 400, 'a start names its tool');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'x.md', tool: 'Read', agent: 'Explore' });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.at(-1).agent, 'Explore', 'a subagent step names its agent');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'p'.repeat(600) });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.at(-1).text.length, 600, 'a prompt keeps up to 4000 characters');
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'step', text: 'x', agent: 7 })).status, 400);
+  assert.equal((await signal({ kind: 'permission', text: 'Edit' })).waiting, 'permission');
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'a.md', tool: 'Edit' });
+  assert.equal((await source()).agentInfo.waiting, 'permission', 'a tool starting leaves its permission prompt up');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit' });
+  assert.equal((await source()).agentInfo.waiting, null, 'the tool ran, so its prompt was answered');
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', error: 7 })).status, 400);
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

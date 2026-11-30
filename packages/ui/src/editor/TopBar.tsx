@@ -1,6 +1,6 @@
 import { countStates } from '@trove/core/anchor';
 import { attachCommand, type AgentTool } from '@trove/core/types';
-import { ChevronLeft, ChevronRight, Copy, House, Settings, Unplug, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleCheck, Copy, House, Settings, Unplug, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -51,11 +51,13 @@ export function TopBar() {
         <Switcher />
       </div>
       <div className="flex items-center gap-2">
-        {/* A folder has no review to make progress on. */}
-        {!folder && <Progress />}
-        <span className="text-xs text-muted-foreground tabular-nums">{pos || '–'} / {list.length}</span>
-        <IconButton label="Previous file" tip="Previous file (←, k)" onClick={() => step(-1)}><ChevronLeft /></IconButton>
-        <IconButton label="Next file" tip="Next file (→, j)" onClick={() => step(1)}><ChevronRight /></IconButton>
+        {/* A folder is browsed in its tree, not reviewed in order: no progress, count or stepping. */}
+        {!folder && <>
+          <Progress />
+          <span className="text-xs text-muted-foreground tabular-nums">{pos || '–'} / {list.length}</span>
+          <IconButton label="Previous file" tip="Previous file (←, k)" onClick={() => step(-1)}><ChevronLeft /></IconButton>
+          <IconButton label="Next file" tip="Next file (→, j)" onClick={() => step(1)}><ChevronRight /></IconButton>
+        </>}
       </div>
       <div className="flex items-center justify-self-end gap-2">
         {offline && (
@@ -186,7 +188,7 @@ function Connect() {
       <PopoverTrigger asChild>
         {agent?.connected ? (
           <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">
-            <span className="size-2 rounded-full bg-agent" aria-hidden />{n.Agent}
+            <CircleCheck className="size-3.5 text-good" aria-hidden />{n.Agent} connected
           </Button>
         ) : (
           <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">

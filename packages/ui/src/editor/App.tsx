@@ -28,6 +28,8 @@ export function App() {
   const question = useStore((s) => !!s.question);
   const name = useStore((s) => s.source && (s.source.worktree && !s.source.worktree.main ? `${s.source.worktree.name} · ${s.source.repo.name}` : s.source.repo?.name ?? s.source.name));
   useEffect(() => applyTheme(theme), [theme]);
+  const loaded = useStore((s) => !!s.source);
+  useEffect(() => { if (loaded) window.trove?.setTheme?.(theme); }, [theme, loaded]); // Home opens in the theme last used here
   useEffect(() => { document.documentElement.dataset.agent = agent; }, [agent]);
   const needs = !!useNeedsYou();
   useEffect(() => { document.title = `${needs ? '● ' : ''}${question ? '(1) ' : ''}${name ? `${name} · ` : ''}Trove`; }, [needs, question, name]);
@@ -45,7 +47,7 @@ export function App() {
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-screen flex-col">
-        <TitleStrip />
+        <TitleStrip title="Trove" />
         <TopBar />
         <Columns />
       </div>

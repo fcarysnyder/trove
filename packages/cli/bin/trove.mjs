@@ -9,11 +9,11 @@
 //   trove done <file> [--note "<markdown>" | --note -] [--root <repo> | --port N]
 //   trove say "<markdown>" | say - [--file <path>]... [--re <entry id>] [--root <repo> | --port N]   (-: the text from stdin)
 //   trove ask "<question>" | reply "<summary>" | ask --clear [--root <repo> | --port N]
-//   trove signal permission|question|idle|working|notification [--root <path> | --port N]   (the plugin's hooks; stdin: the hook's JSON)
+//   trove signal permission|question|idle|working|notification|prompt|tool|step|step-failed|failed [--port N]   (the plugin's hooks; stdin: the hook's JSON)
 // Without --port these find the server running on --root's repository, else on its folder or the nearest one above
 // (default: the current directory). --folder serves a folder inside a repository as a folder: no git writes.
 //   trove --selftest
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { text as stdin } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
@@ -52,12 +52,57 @@ async function firstLine(/** @type {number} */ port, /** @type {string | null} *
   return `${what} at http://127.0.0.1:${port}${file ? `/?file=${encodeURIComponent(file)}` : ''}; notices in ${source.body.eventsLog}; after each file run: ${invoked()} done <file> --port ${port}`;
 }
 
+/**
+ * What Claude Code's turn ended with, from a Stop hook's input: its last message, else the transcript's last text after
+ * the prompt (none when the turn only ran tools). Chat shows it, since the answer is otherwise only in the terminal.
+ */
+function lastReply(/** @type {any} */ input) {
+  if (typeof input.last_assistant_message === 'string') return input.last_assistant_message;
+  if (typeof input.transcript_path !== 'string') return undefined;
+  /** @type {string[]} */
+  let lines;
+  try { lines = readFileSync(input.transcript_path, 'utf8').trimEnd().split('\n'); } catch { return undefined; } // ponytail: whole file per turn; tail-read if transcripts get huge
+  for (let i = lines.length - 1; i >= 0; i--) {
+    /** @type {any} */
+    let e;
+    try { e = JSON.parse(lines[i]); } catch { continue; }
+    const c = e.message?.content;
+    if (e.type === 'user' && !e.isMeta && (typeof c === 'string' || c?.some?.((/** @type {any} */ b) => b.type === 'text'))) return undefined;
+    if (e.type === 'assistant' && Array.isArray(c)) {
+      const t = c.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+      if (t) return t;
+    }
+  }
+  return undefined;
+}
+
+const QUIET = new Set(['TodoWrite', 'ToolSearch', 'Monitor', 'TaskOutput', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']); // the agent's bookkeeping, not work to show
+const lines = (/** @type {unknown} */ t) => (typeof t === 'string' && t ? t.split('\n').length : 0);
+
+/** A PostToolUse hook's input as one Activity step: the tool, what it acted on, and an edit's lines; null for bookkeeping. */
+function stepOf(/** @type {any} */ input) {
+  const tool = input.tool_name, i = input.tool_input ?? {};
+  if (typeof tool !== 'string' || QUIET.has(tool)) return null;
+  if (tool === 'Bash' && /trove\.mjs|\btrove (attach|info|done|say|signal)\b/.test(String(i.command))) return null;
+  const file = i.file_path ?? i.notebook_path;
+  const inside = typeof file === 'string' && typeof input.cwd === 'string' ? relative(input.cwd, file) : '';
+  const text = String((typeof file === 'string' ? (inside && !inside.startsWith('..') ? inside : basename(file)) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? i.skill ?? i.questions?.[0]?.question ?? '').split('\n')[0];
+  const edits = tool === 'MultiEdit' && Array.isArray(i.edits) ? i.edits : tool === 'Edit' ? [i] : null;
+  const diff = edits ? { added: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.new_string), 0), removed: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.old_string), 0) }
+    : tool === 'Write' ? { added: lines(i.content) } : {};
+  return { event: 'step', tool, text, ...diff, ...(typeof input.agent_id === 'string' ? { agent: String(input.agent_type ?? 'agent') } : {}), ...(typeof input.tool_use_id === 'string' ? { use: input.tool_use_id } : {}) };
+}
+
+/** Claude Code's own commands, which are not a turn of work: no row in Activity. */
+const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
+
 // A Claude Code Notification's type -> what the page shows; other types are not signals.
 const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', idle_prompt: 'idle' };
 
 /**
- * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells the server for the
- * session's project (CLAUDE_PROJECT_DIR, else the hook's cwd, else --root) what the agent waits for. Always exits 0
+ * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells the desktop's server
+ * (TROVE_PORT, set only on the agent it starts in its terminal, or --port) what that agent is doing. Any other
+ * session in the same project, like Claude Desktop's, is not Trove's agent and is ignored. Always exits 0
  * and prints nothing: a hook's output would reach the session, and most sessions have no Trove server.
  */
 async function signal(/** @type {string | undefined} */ kind, /** @type {{root: string, port?: string}} */ values) {
@@ -69,13 +114,35 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
     process.stdin.destroy();
     try { input = JSON.parse(String(text)) ?? {}; } catch {}
   }
-  const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind;
-  if (!['permission', 'question', 'idle', 'working'].includes(what ?? '')) return;
-  const root = values.root !== '.' ? values.root : process.env.CLAUDE_PROJECT_DIR || input.cwd || '.';
-  const port = values.port ? Number(values.port) : (await running(root))?.port;
+  // AskUserQuestion's prompt is a question, not a permission.
+  const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind === 'permission' && input.tool_name === 'AskUserQuestion' ? 'question' : kind;
+  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
+  const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
+  if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
+  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
+  if (what === 'step-failed') {
+    const step = stepOf(input);
+    const error = (typeof input.error === 'string' ? input.error.trim().split('\n')[0] : '') || (input.is_interrupt === true ? 'interrupted' : '');
+    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
+    return;
+  }
+  if (what === 'prompt') {
+    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
+    await call(port, 'POST', '/api/signal', { kind: 'working' });
+    return;
+  }
+  if (what === 'failed') {
+    const reply = lastReply(input);
+    // error is the category (rate_limit); error_details says what happened (429 Too Many Requests).
+    const error = [input.error, input.error_details].filter((x) => typeof x === 'string' && x.trim()).join(': ') || 'error';
+    await call(port, 'POST', '/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
+    return;
+  }
   const text = typeof input.tool_name === 'string' ? input.tool_name : typeof input.message === 'string' ? input.message : undefined;
-  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}) });
+  const end = kind === 'idle'; // the Stop hook: the turn is over, with its answer
+  const reply = end ? lastReply(input) : undefined;
+  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}) });
 }
 
 async function main() {
@@ -95,9 +162,10 @@ async function main() {
     },
   });
   if (command === 'signal') return signal(positionals[0], values).catch(() => {});
-  // serve binds 4824 by default; the other commands go to --port, else the server on --root's repository.
+  // serve binds 4824 by default; the other commands go to --port, else the desktop window's server that started this
+  // agent (TROVE_PORT: right even when it serves a folder inside the repository --root names), else --root's.
   const finds = ['attach', 'detach', 'info', 'done', 'say', 'ask', 'reply'].includes(command);
-  const port = values.port ? Number(values.port) : finds ? (await running(values.root))?.port : 4824;
+  const port = values.port ? Number(values.port) : finds ? Number(process.env.TROVE_PORT) || (await running(values.root))?.port : 4824;
   if (port === undefined) {
     console.log(`nothing is serving ${resolve(values.root)}: start one with trove serve, or pass --port`);
     process.exitCode = 1;

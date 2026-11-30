@@ -51,8 +51,10 @@
 .block.unsaved::before { content: ''; position: absolute; top: 0; bottom: 0; left: -7px; width: 6px; border-left: 2px solid var(--dirty); }
 .gone { position: relative; height: 0; margin: 0 -8px; }
 .gone::before { content: ''; top: -8px; height: 16px; border-color: var(--destructive); }
-::highlight(added) { background: var(--hl-added); }
-::highlight(agent) { background: color-mix(in srgb, var(--agent) 28%, transparent); }
+/* --hl-boost brightens the change tints for a moment (an Activity turn clicked: .flash-edits on #doc). */
+@property --hl-boost { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+::highlight(added) { background: color-mix(in srgb, var(--good) var(--hl-boost), var(--hl-added)); }
+::highlight(agent) { background: color-mix(in srgb, var(--agent) calc(28% + var(--hl-boost)), transparent); }
 ::highlight(mine) { background: var(--hl-mine); }
 ::highlight(comment) { background: var(--hl-comment); }
 ::highlight(composing) { background: var(--hl-comment); }
@@ -73,11 +75,19 @@
 .tint-mirror mark.mine { background: var(--hl-mine); }
 textarea.quiet { display: block; width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; resize: none; overflow: hidden;
   background: transparent; color: var(--foreground); font: inherit; }
-textarea.quiet:focus { outline: 1px solid var(--border); outline-offset: 4px; }
+textarea.quiet:focus { outline: none; }
+.tint-wrap:has(> textarea.quiet)::before { content: ''; position: absolute; inset: -8px; border-radius: 6px; pointer-events: none;
+  background: color-mix(in srgb, var(--primary) 6%, transparent); outline: 1.5px solid var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent); }
 
 .flash { animation: flash 1.2s ease-out; }
+#doc.flash-edits { animation: hl-boost 1.8s ease-out; }
+@keyframes hl-boost { 0%, 35% { --hl-boost: 40%; } to { --hl-boost: 0%; } }
 @keyframes flash { from { outline: 1px solid var(--foreground); } to { outline: 1px solid transparent; } }
 .folder { overflow: hidden; text-overflow: ellipsis; direction: rtl; white-space: nowrap; }
+
+/* Each column scrolls its own content; the panel library's wrapper would otherwise add a scrollbar under the footers. */
+[data-panel] > div { overflow: hidden !important; }
 
 /* Side columns ease open and shut, except while dragging, on load, or with reduced motion. */
 [data-slot='resizable-panel-group'].animate:not(:has([data-separator='active'])) > [data-panel] { transition: flex-grow 220ms var(--ease-out); }
