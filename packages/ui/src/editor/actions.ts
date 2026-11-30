@@ -118,7 +118,8 @@ export async function showEdits(path: string) {
   const bars = [...document.querySelectorAll('#doc .chg.agent')];
   const blocks = (bars.length ? bars : [...document.querySelectorAll('#doc .chg')]).map((b) => b.parentElement).filter(Boolean) as Element[];
   blocks[0]?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  for (const b of blocks) { b.classList.remove('flash-edit'); void (b as HTMLElement).offsetWidth; b.classList.add('flash-edit'); }
+  const doc = document.getElementById('doc');
+  if (doc) { doc.classList.remove('flash-edits'); void doc.offsetWidth; doc.classList.add('flash-edits'); } // the tints brighten, then fade back
 }
 
 /** Next or previous in the visible list, skipped files passed over; works when the open file just left the view. */
