@@ -27,7 +27,7 @@ export function useUnread(open: boolean) {
   useEffect(() => {
     if ((open || seen === null) && newest && newest !== seen) { setSeen(newest); save('history-seen', newest); }
   }, [open, newest, seen]);
-  return open || !seen ? 0 : items.filter((x) => x.type === 'turn' && x.source !== 'edit' && !!x.endedAt && x.endedAt > seen).length;
+  return open || !seen ? 0 : items.filter((x) => x.type === 'turn' && !!(x.result || x.error) && !!x.endedAt && x.endedAt > seen).length;
 }
 
 const MODES: Record<AgentMode, string> = { bypass: 'Bypass', auto: 'Auto', ask: 'Ask' };
@@ -151,7 +151,7 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   const running = t.state === 'running' && live && waiting !== 'idle';
   const needs = running && (waiting === 'permission' || waiting === 'question') ? waiting : null;
   const now = useStore((s) => s.source?.agentInfo?.now);
-  const doing = running && now ? now : null;
+  const doing = running && now?.length ? now : null;
   const elapsed = useElapsed(running ? t.at : null);
   const title = t.source === 'chat' ? firstLine(t.title) || t.title : t.title;
   const tone = needs ? 'needs' : running ? 'running' : t.state === 'running' ? 'interrupted' : t.state === 'failed' ? 'failed' : t.state === 'queued' ? 'queued' : 'done';
@@ -185,7 +185,7 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
       {open && more && (
         <div className="mt-2">
           {t.batch && <Sent e={t.batch} />}
-          {(t.steps.length > 0 || doing) && <ul>{t.steps.map((s) => <StepRow key={s.id} s={s} />)}{doing && <StepRow live s={{ id: 'now', tool: doing.tool, text: doing.text, at: doing.at }} />}</ul>}
+          {(t.steps.length > 0 || doing) && <ul>{t.steps.map((s) => <StepRow key={s.id} s={s} />)}{doing?.map((d) => <StepRow key={`${d.at}${d.tool}${d.text}`} live s={{ id: 'now', tool: d.tool, text: d.text, at: d.at, agent: d.agent }} />)}</ul>}
           {t.result && said !== t.result.trim() && <div className="mt-2 text-body"><Markdown text={t.result} /></div>}
         </div>
       )}

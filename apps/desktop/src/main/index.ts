@@ -315,7 +315,10 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     const n = osc9(d, carry);
     carry = n.carry;
     const text = n.texts.at(-1);
-    if (text !== undefined) void call(s.port, 'POST', '/api/signal', { kind: osc9Kind(text), ...(text ? { text } : {}) }).catch(() => {});
+    // Claude Code's hooks say when its turn ends, so a notification that is not a permission prompt would only guess
+    // at idle. Codex has no hooks: for it this is the one signal.
+    const kind = text === undefined ? null : osc9Kind(text);
+    if (kind && !(tool === 'claude' && kind === 'idle')) void call(s.port, 'POST', '/api/signal', { kind, ...(text ? { text } : {}) }).catch(() => {});
     session.tail += d;
     if (session.tail.length > 2 * TAIL) session.tail = session.tail.slice(-TAIL);
     send('trove:pty:data', d);

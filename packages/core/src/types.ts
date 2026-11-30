@@ -141,7 +141,7 @@ export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login'; // logi
  * waiting, waitingText and since: the last POST /api/signal (memory only; attach, detach, a send or a message of the
  * user's while it is idle clear it); null: working, or no signal yet.
  */
-export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; waiting: AgentWaiting | null; waitingText?: string; since: string | null; now?: { tool: string; text: string; at: string } } // now: the tool call in flight (PreToolUse); memory only
+export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; waiting: AgentWaiting | null; waitingText?: string; since: string | null; now?: { tool: string; text: string; at: string; agent?: string }[] } // now: the tool calls in flight (PreToolUse), oldest first; memory only
 /** The label an agent gets when attach names none. */
 export const AGENT_LABELS: Record<AgentId, string> = { claude: 'Claude', codex: 'Codex', other: 'the agent' };
 
@@ -281,7 +281,7 @@ export interface AgentBody { id: AgentId | null; label?: string } // POST /api/a
  */
 export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string } // end: the turn ended (Stop hook), reply its last message
 /** POST /api/turn -> Activity: Claude Code's hooks, a prompt submitted or a tool call finished. start: a tool call began (PreToolUse); returns AgentInfo and logs nothing. */
-export interface TurnBody { event: 'prompt' | 'step' | 'start'; text: string; tool?: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
+export interface TurnBody { event: 'prompt' | 'step' | 'start' | 'cancel'; text: string; use?: string; tool?: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
 export type SourceResponse = SourceInfo; // GET /api/source
 export type SettingsResponse = Settings; // GET /api/settings; POST /api/settings takes Partial<Settings>, returns Settings
 

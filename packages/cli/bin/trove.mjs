@@ -90,7 +90,7 @@ function stepOf(/** @type {any} */ input) {
   const edits = tool === 'MultiEdit' && Array.isArray(i.edits) ? i.edits : tool === 'Edit' ? [i] : null;
   const diff = edits ? { added: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.new_string), 0), removed: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.old_string), 0) }
     : tool === 'Write' ? { added: lines(i.content) } : {};
-  return { event: 'step', tool, text, ...diff, ...(typeof input.agent_id === 'string' ? { agent: String(input.agent_type ?? 'agent') } : {}) };
+  return { event: 'step', tool, text, ...diff, ...(typeof input.agent_id === 'string' ? { agent: String(input.agent_type ?? 'agent') } : {}), ...(typeof input.tool_use_id === 'string' ? { use: input.tool_use_id } : {}) };
 }
 
 /** Claude Code's own commands, which are not a turn of work: no row in Activity. */
@@ -120,11 +120,11 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
   if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
-  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text }); return; }
+  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
   if (what === 'step-failed') {
     const step = stepOf(input);
     const error = (typeof input.error === 'string' ? input.error.trim().split('\n')[0] : '') || (input.is_interrupt === true ? 'interrupted' : '');
-    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}) });
+    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
     return;
   }
   if (what === 'prompt') {

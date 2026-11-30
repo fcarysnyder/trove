@@ -655,11 +655,20 @@ async function agentCase(temps: string[]) {
   // PreToolUse: the call in flight is memory only, on agentInfo.now until a step ends it; a start logs nothing.
   const entriesBefore = (await call(port, 'GET', '/api/activity')).body.entries.length;
   const started = await call(port, 'POST', '/api/turn', { event: 'start', text: 'npm test', tool: 'Bash' });
-  assert.equal(started.body.now.tool, 'Bash');
-  assert.equal((await source()).agentInfo.now.text, 'npm test');
+  assert.equal(started.body.now[0].tool, 'Bash');
+  assert.equal((await source()).agentInfo.now[0].text, 'npm test');
   assert.equal((await call(port, 'GET', '/api/activity')).body.entries.length, entriesBefore, 'a start logs nothing');
   await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit', added: 1, removed: 0 });
-  assert.equal((await source()).agentInfo.now, undefined, 'the step ends it');
+  assert.equal((await source()).agentInfo.now, undefined, 'a step without an id ends them all');
+  // Parallel calls, each by its tool_use_id: one finishing ends only its own row; Esc in the terminal ends the rest.
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'a.md', tool: 'Read', use: 't1' });
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'pnpm test', tool: 'Bash', use: 't2', agent: 'Explore' });
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Read', use: 't1' });
+  assert.deepEqual((await source()).agentInfo.now.map((n: any) => [n.tool, n.agent]), [['Bash', 'Explore']], 'the other call is still in flight');
+  await signal({ kind: 'idle' });
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'cancel', text: '' })).body.now, undefined);
+  assert.equal((await source()).agentInfo.waiting, 'idle', 'Esc ends the rows, not the wait');
+  await signal({ kind: 'working' });
   assert.equal((await call(port, 'POST', '/api/turn', { event: 'start', text: 'x' })).status, 400, 'a start names its tool');
   await call(port, 'POST', '/api/turn', { event: 'step', text: 'x.md', tool: 'Read', agent: 'Explore' });
   assert.equal((await call(port, 'GET', '/api/activity')).body.entries.at(-1).agent, 'Explore', 'a subagent step names its agent');

@@ -1997,7 +1997,7 @@ function createApp(o) {
   const unwait = () => {
     signal2 = { waiting: null, since: (/* @__PURE__ */ new Date()).toISOString() };
   };
-  let now = null;
+  const flying = /* @__PURE__ */ new Map();
   const resumed = () => {
     if (signal2.waiting === "idle") unwait();
   };
@@ -2006,7 +2006,7 @@ function createApp(o) {
     waiting: signal2.waiting,
     ...signal2.text ? { waitingText: signal2.text } : {},
     since: signal2.since,
-    ...now ? { now } : {}
+    ...flying.size ? { now: [...flying.values()] } : {}
   });
   const Who = () => {
     const l3 = agentInfo().label;
@@ -2139,12 +2139,12 @@ function createApp(o) {
     note("release", rel, { paths: [rel], ...said });
     return true;
   }
-  function tick(now2 = Date.now()) {
+  function tick(now = Date.now()) {
     for (const [rel, w] of working) {
       const h2 = hashOf(rel);
       if (h2 === w.hash) continue;
-      if (h2 !== w.last) Object.assign(w, { last: h2, at: now2 });
-      else if (now2 - w.at >= quietMs) release(rel);
+      if (h2 !== w.last) Object.assign(w, { last: h2, at: now });
+      else if (now - w.at >= quietMs) release(rel);
     }
     follow();
   }
@@ -2288,8 +2288,8 @@ function createApp(o) {
       if (!rel) return [404, { error: "not in the review set" }];
       if (working.has(rel)) return BUSY();
       if (rejected.has(rel)) return REJECTED;
-      const now2 = hashOf(rel);
-      if (now2 !== hash) return [409, { error: "The file changed; read it again before accepting", hash: now2 }];
+      const now = hashOf(rel);
+      if (now !== hash) return [409, { error: "The file changed; read it again before accepting", hash: now }];
       repo.accept(rel);
       updated.delete(rel);
       skipped.delete(rel);
@@ -2578,7 +2578,7 @@ function createApp(o) {
       if (!["permission", "question", "idle", "login", "working"].includes(kind)) return [400, { error: "kind is permission, question, idle, login or working" }];
       if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
       if (end === true) {
-        now = null;
+        flying.clear();
         const body = reply?.trim().slice(0, 2e4);
         note("end", "", { from: "agent", ...body ? { body } : {}, ...error?.trim() ? { error: error.trim().slice(0, 300) } : {} });
       }
@@ -2588,16 +2588,22 @@ function createApp(o) {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2 }) => {
+    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use }) => {
       const count = (n) => n === void 0 || Number.isInteger(n) && n >= 0;
-      if (event !== "prompt" && event !== "step" && event !== "start" || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string")
-        return [400, { error: "event is prompt, step or start, text a string, a tool on start, added and removed counts, failed a boolean, error and agent strings" }];
-      resumed();
-      if (event === "start") {
-        now = { tool: tool.slice(0, 60), text: text.trim().slice(0, 500), at: (/* @__PURE__ */ new Date()).toISOString() };
+      if (!["prompt", "step", "start", "cancel"].includes(event) || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string" || use !== void 0 && typeof use !== "string")
+        return [400, { error: "event is prompt, step, start or cancel, text a string, a tool on start, added and removed counts, failed a boolean, error, agent and use strings" }];
+      if (event === "cancel") {
+        flying.clear();
         return [200, agentInfo()];
       }
-      now = null;
+      resumed();
+      if (event === "start") {
+        if (flying.size >= 30) flying.delete(flying.keys().next().value);
+        flying.set(use?.slice(0, 100) || `${tool}:${text}`, { tool: tool.slice(0, 60), text: text.trim().slice(0, 500), at: (/* @__PURE__ */ new Date()).toISOString(), ...agent2 ? { agent: agent2.slice(0, 60) } : {} });
+        return [200, agentInfo()];
+      }
+      if (event === "step" && use) flying.delete(use.slice(0, 100));
+      else flying.clear();
       if (signal2.waiting === "permission" || signal2.waiting === "question") unwait();
       const e = note(event, text.trim().slice(0, event === "prompt" ? 4e3 : 500), {
         ...tool ? { tool: tool.slice(0, 60) } : {},
@@ -2637,7 +2643,7 @@ function createApp(o) {
       agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id));
       attachedHere = id !== null;
       signal2 = { waiting: null, since: null };
-      now = null;
+      flying.clear();
       saveState();
       if (agent) note("attach", agent.label);
       return [200, agentInfo()];
@@ -3451,11 +3457,19 @@ async function agentCase(temps) {
   assert.equal((await call(port, "POST", "/api/turn", { event: "step", text: "x", failed: "yes" })).status, 400);
   const entriesBefore = (await call(port, "GET", "/api/activity")).body.entries.length;
   const started = await call(port, "POST", "/api/turn", { event: "start", text: "npm test", tool: "Bash" });
-  assert.equal(started.body.now.tool, "Bash");
-  assert.equal((await source()).agentInfo.now.text, "npm test");
+  assert.equal(started.body.now[0].tool, "Bash");
+  assert.equal((await source()).agentInfo.now[0].text, "npm test");
   assert.equal((await call(port, "GET", "/api/activity")).body.entries.length, entriesBefore, "a start logs nothing");
   await call(port, "POST", "/api/turn", { event: "step", text: "a.md", tool: "Edit", added: 1, removed: 0 });
-  assert.equal((await source()).agentInfo.now, void 0, "the step ends it");
+  assert.equal((await source()).agentInfo.now, void 0, "a step without an id ends them all");
+  await call(port, "POST", "/api/turn", { event: "start", text: "a.md", tool: "Read", use: "t1" });
+  await call(port, "POST", "/api/turn", { event: "start", text: "pnpm test", tool: "Bash", use: "t2", agent: "Explore" });
+  await call(port, "POST", "/api/turn", { event: "step", text: "a.md", tool: "Read", use: "t1" });
+  assert.deepEqual((await source()).agentInfo.now.map((n) => [n.tool, n.agent]), [["Bash", "Explore"]], "the other call is still in flight");
+  await signal2({ kind: "idle" });
+  assert.equal((await call(port, "POST", "/api/turn", { event: "cancel", text: "" })).body.now, void 0);
+  assert.equal((await source()).agentInfo.waiting, "idle", "Esc ends the rows, not the wait");
+  await signal2({ kind: "working" });
   assert.equal((await call(port, "POST", "/api/turn", { event: "start", text: "x" })).status, 400, "a start names its tool");
   await call(port, "POST", "/api/turn", { event: "step", text: "x.md", tool: "Read", agent: "Explore" });
   assert.equal((await call(port, "GET", "/api/activity")).body.entries.at(-1).agent, "Explore", "a subagent step names its agent");
@@ -3731,7 +3745,7 @@ function stepOf(input) {
   const text = String((typeof file === "string" ? inside && !inside.startsWith("..") ? inside : basename5(file) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? i.skill ?? i.questions?.[0]?.question ?? "").split("\n")[0];
   const edits = tool === "MultiEdit" && Array.isArray(i.edits) ? i.edits : tool === "Edit" ? [i] : null;
   const diff = edits ? { added: edits.reduce((n, e) => n + lines(e.new_string), 0), removed: edits.reduce((n, e) => n + lines(e.old_string), 0) } : tool === "Write" ? { added: lines(i.content) } : {};
-  return { event: "step", tool, text, ...diff, ...typeof input.agent_id === "string" ? { agent: String(input.agent_type ?? "agent") } : {} };
+  return { event: "step", tool, text, ...diff, ...typeof input.agent_id === "string" ? { agent: String(input.agent_type ?? "agent") } : {}, ...typeof input.tool_use_id === "string" ? { use: input.tool_use_id } : {} };
 }
 var HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 var NOTIFIED = { permission_prompt: "permission", elicitation_dialog: "question", idle_prompt: "idle" };
@@ -3759,13 +3773,13 @@ async function signal(kind, values) {
   }
   if (what === "tool") {
     const step = stepOf(input);
-    if (step) await call(port, "POST", "/api/turn", { event: "start", tool: step.tool, text: step.text });
+    if (step) await call(port, "POST", "/api/turn", { event: "start", tool: step.tool, text: step.text, ...step.use ? { use: step.use } : {}, ...step.agent ? { agent: step.agent } : {} });
     return;
   }
   if (what === "step-failed") {
     const step = stepOf(input);
     const error = (typeof input.error === "string" ? input.error.trim().split("\n")[0] : "") || (input.is_interrupt === true ? "interrupted" : "");
-    if (step) await call(port, "POST", "/api/turn", { event: "step", tool: step.tool, text: step.text, failed: true, ...error ? { error } : {}, ...step.agent ? { agent: step.agent } : {} });
+    if (step) await call(port, "POST", "/api/turn", { event: "step", tool: step.tool, text: step.text, failed: true, ...error ? { error } : {}, ...step.agent ? { agent: step.agent } : {}, ...step.use ? { use: step.use } : {} });
     return;
   }
   if (what === "prompt") {

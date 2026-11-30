@@ -262,6 +262,7 @@ function AgentTerminal({ session, split }: { session: Session; split: React.RefO
   }, [open]);
   // Enter, or Escape or a digit at a prompt, answers it (after a turn, Enter sends the next one): the agent works again.
   const typed = (d: string) => {
+    if (d === '\x1b') void api('turn', { event: 'cancel', text: '' }).catch(() => {}); // Esc: a tool call in flight will not report back
     const w = info?.waiting;
     if (!w || w === 'login' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
     answered.current = info.since;

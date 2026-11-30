@@ -143,10 +143,11 @@ function Home({ recents, probes, reload, onOpen }: { recents: Recent[]; probes: 
         <p className="mt-3 text-base text-muted-foreground">Read, mark up and hand off docs to your agent</p>
       </header>
       <div {...drop(1)} className={cn(drop(1).className, 'relative mt-6 flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card/60')}>
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_25%,rgba(255,160,90,.55)_72%,rgba(255,160,90,.55)_82%,transparent)]" />
-        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-2/5 h-12 bg-[radial-gradient(55%_100%_at_68%_0,rgba(246,142,54,.07),transparent)]" />
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[linear-gradient(90deg,transparent_12%,rgba(255,186,125,.95)_70%,rgba(255,186,125,.95)_84%,transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
-        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-1/4 z-10 h-12 bg-[radial-gradient(60%_100%_at_72%_0,rgba(246,142,54,.17),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
+        {/* The T's light on the table's top edge, centred under the T: the mark's middle is 71px in from the right. */}
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_45%,rgba(255,160,90,.55)_calc(100%_-_100px),rgba(255,160,90,.55)_calc(100%_-_42px),transparent)]" />
+        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-2/5 h-12 bg-[radial-gradient(55%_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.07),transparent)]" />
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[linear-gradient(90deg,transparent_30%,rgba(255,186,125,.95)_calc(100%_-_112px),rgba(255,186,125,.95)_calc(100%_-_30px),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
+        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-1/4 z-10 h-12 bg-[radial-gradient(60%_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.17),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
         <Tabs.Root className="shrink-0" value={show} onValueChange={(v) => { setShow(v as Show); save('start-show', v); }}>
           <div className="relative flex h-12 items-center gap-4 border-b bg-secondary/40 pr-2.5 pl-4">
             <Tabs.List aria-label="Show" className="flex h-full gap-4">

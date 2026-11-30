@@ -145,14 +145,15 @@ export function createApp(o: AppOptions): App {
   // What the agent waits on the user for, from its hooks or the desktop's terminal (POST /api/signal). Memory only.
   let signal: { waiting: AgentWaiting | null; text?: string; since: string | null } = { waiting: null, since: null };
   const unwait = () => { signal = { waiting: null, since: new Date().toISOString() }; };
-  // ponytail: one slot; parallel tool calls show the last started, cleared by the first to finish
-  let now: { tool: string; text: string; at: string } | null = null;
+  // The tool calls in flight (PreToolUse), by tool_use_id; memory only. One that never reports back (Esc, a denied
+  // permission) stays until the turn ends, the next prompt, or the terminal sees Esc.
+  const flying = new Map<string, { tool: string; text: string; at: string; agent?: string }>();
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
   const agentInfo = (): AgentInfo => ({
     ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
-    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(now ? { now } : {}),
+    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(flying.size ? { now: [...flying.values()] } : {}),
   });
   const Who = () => { const l = agentInfo().label; return l[0].toUpperCase() + l.slice(1); };
   const BUSY = (): Result => [409, { error: `${Who()} is working on this file` }];
@@ -639,7 +640,7 @@ export function createApp(o: AppOptions): App {
       if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
-        now = null;
+        flying.clear();
         const body = reply?.trim().slice(0, 20000);
         note('end', '', { from: 'agent', ...(body ? { body } : {}), ...(error?.trim() ? { error: error.trim().slice(0, 300) } : {}) });
       }
@@ -649,14 +650,21 @@ export function createApp(o: AppOptions): App {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent }) => {
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use }) => {
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
-      if ((event !== 'prompt' && event !== 'step' && event !== 'start') || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
-        || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string'))
-        return [400, { error: 'event is prompt, step or start, text a string, a tool on start, added and removed counts, failed a boolean, error and agent strings' }];
+      if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
+        || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string') || (use !== undefined && typeof use !== 'string'))
+        return [400, { error: 'event is prompt, step, start or cancel, text a string, a tool on start, added and removed counts, failed a boolean, error, agent and use strings' }];
+      // cancel: the terminal saw Esc, so whatever was in flight will not report back. It says nothing about the wait.
+      if (event === 'cancel') { flying.clear(); return [200, agentInfo()]; }
       resumed();
-      if (event === 'start') { now = { tool: tool!.slice(0, 60), text: text.trim().slice(0, 500), at: new Date().toISOString() }; return [200, agentInfo()]; }
-      now = null;
+      if (event === 'start') {
+        if (flying.size >= 30) flying.delete(flying.keys().next().value!);
+        flying.set(use?.slice(0, 100) || `${tool}:${text}`, { tool: tool!.slice(0, 60), text: text.trim().slice(0, 500), at: new Date().toISOString(), ...(agent ? { agent: agent.slice(0, 60) } : {}) });
+        return [200, agentInfo()];
+      }
+      // A finished call ends only its own row; without an id (an older CLI), or on a prompt, all of them.
+      if (event === 'step' && use) flying.delete(use.slice(0, 100)); else flying.clear();
       // A tool call finished, so its prompt was answered; a new prompt starts clean.
       if (signal.waiting === 'permission' || signal.waiting === 'question') unwait();
       const e = note(event, text.trim().slice(0, event === 'prompt' ? 4000 : 500), { ...(tool ? { tool: tool.slice(0, 60) } : {}), ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}),
@@ -689,7 +697,7 @@ export function createApp(o: AppOptions): App {
       agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id));
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
-      now = null;
+      flying.clear();
       saveState();
       if (agent) note('attach', agent.label);
       return [200, agentInfo()];
