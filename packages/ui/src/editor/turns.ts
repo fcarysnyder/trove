@@ -5,22 +5,22 @@ import type { Activity } from '@trove/core/types';
 
 /** What started a row: typed in the terminal, Add to agent, a Comment or Explain batch, the user's own edit, or the agent alone. */
 export type Source = 'chat' | 'quote' | 'comment' | 'explain' | 'edit' | 'agent';
-export interface Step { id: string; tool: string; text: string; at: string; added?: number; removed?: number }
+export interface Step { id: string; tool: string; text: string; at: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
 export interface Turn {
   type: 'turn'; id: string; title: string; at: string; endedAt?: string;
   source: Source; file?: string; // file: the doc an `edit` row opens
-  state: 'queued' | 'running' | 'done';
-  result?: string; steps: Step[]; paths: string[]; batch?: Activity;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  result?: string; error?: string; steps: Step[]; paths: string[]; batch?: Activity;
 }
 export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean; resolved?: boolean; link?: 'connecting' | 'connected' | 'disconnected' }
 export type FeedItem = Turn | Divider;
 
 /** The prompt Trove starts its agent with: setup, not a turn of work. */
 const ATTACH = /^Start the markdown-editor skill attached/;
-/** Claude Code's own commands (/login, /clear…): not a turn of work. Recorded before the hooks skipped them. */
 /** What Claude Code feeds itself as a prompt: a background task's notice, not words the user typed. */
 const NOTICE = /^<(task-notification|system-reminder|local-command|command-)/;
-const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
+/** Claude Code's own commands (/login, /clear…): not a turn of work. Recorded before the hooks skipped them. */
+const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 /** What Add to agent pastes: `path:`, the quoted lines, then whatever the user typed. */
 const QUOTED = /^([^\n]+):\n((?:> .*(?:\n|$))+)\s*([\s\S]*)$/;
 const base = (p: string) => p.split('/').at(-1) ?? p;
@@ -77,19 +77,20 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
     } else if (e.kind === 'step') {
       if (setup) continue;
       if (!open) { open = queued.shift() ?? make(e, 'Claude worked', 'running'); open.state = 'running'; }
-      open.steps.push({ id: e.id, tool: e.tool ?? 'Tool', text: e.text, at: e.at, added: e.added, removed: e.removed });
-      if (e.tool && EDITS.has(e.tool) && e.text) touch(open, e.text);
+      open.steps.push({ id: e.id, tool: e.tool ?? 'Tool', text: e.text, at: e.at, added: e.added, removed: e.removed, failed: e.failed, error: e.error, agent: e.agent });
+      if (e.tool && EDITS.has(e.tool) && e.text && !e.failed) touch(open, e.text);
     } else if (e.kind === 'end') {
       if (setup) { setup = false; settled(); continue; }
-      if (open) { if (e.body) open.result = e.body; close(open, e.at); open = null; }
+      if (open) { if (e.body) open.result = e.body; close(open, e.at); if (e.error) { open.state = 'failed'; open.error = e.error; } open = null; }
     } else if (e.kind === 'release') {
       const q = queued.findIndex((t) => t.paths.includes(e.text));
-      const waiting = q >= 0 && !open ? queued.splice(q, 1)[0]! : null;
-      const t: Turn = open ?? waiting ?? turns().findLast((x) => x.paths.includes(e.text)) ?? make(e, `Released ${e.text}`, 'done');
-      if (waiting) close(waiting, e.at);
+      const waiting = q >= 0 ? queued[q]! : null;
+      const t: Turn = waiting ?? open ?? turns().findLast((x) => x.paths.includes(e.text)) ?? make(e, `Released ${e.text}`, 'done');
       t.steps.push({ id: e.id, tool: 'Released', text: e.text, at: e.at });
       touch(t, e.text);
       if (e.body && !t.result) t.result = e.body;
+      // A queued batch is done once every file it was sent on is back, even inside another turn.
+      if (waiting && waiting.paths.every((p) => waiting.steps.some((s) => s.tool === 'Released' && s.text === p))) { queued.splice(q, 1); close(waiting, e.at); }
     } else if (e.kind === 'message' || e.kind === 'question' || e.kind === 'reply') {
       const text = e.body ?? e.text;
       if (e.from === 'user') { // written before turns: a message from the old chat box

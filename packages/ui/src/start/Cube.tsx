@@ -1,7 +1,7 @@
 // Home's mark in 3D: the orange T of five brushed-metal blocks, glowing, inside a 3×3×3 cube of near-invisible glass
 // that the T lights. On `intro` the T drops in block by block, the glass grows around it, then `onIntroDone`. Drag to spin it: it trails the pointer, coasts, then springs back to the icon's pose.
 // The values below came from the cube tuner; EASY is what was tuned, `derive` turns it into the scene's numbers.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -21,6 +21,10 @@ function derive(e = EASY) {
     flicker: e.flicker, weight: e.weight,
   };
 }
+
+// On a light page the glass has no dark to glow against: it gets the icon's light palette (design/icon), a cool body
+// and edges you can see without the T's light, and a fainter halo.
+const LIGHT = { body: '#8db4e0', base: 0.13, rim: 0.34, halo: 0.4 };
 
 const T_CELLS = [[0, 1, -1], [0, 1, 0], [0, 1, 1], [0, 0, 0], [0, -1, 0]]; // the T, in the middle slice
 const easeBack = (t: number) => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2);
@@ -50,8 +54,8 @@ const GLASS_VERT = `varying vec3 vN; varying vec3 vNw; varying vec3 vW;
 void main(){ vN = normalize(normalMatrix*normal); vNw = normalize(mat3(modelMatrix)*normal); vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`;
 // Clear glass: a rim where it turns away, a small highlight, and the T's warm light (stronger on faces turned to it,
 // fading with distance, plus a faint floor every face gets).
-const GLASS_FRAG = `uniform vec3 uLamps[5]; uniform vec3 uWarm; uniform float uLit;
-uniform float u_fill, u_rimFill, u_rim, u_rimPower, u_rimWhite, u_spec, u_specPower, u_falloff, u_facing, u_glow, u_floor;
+const GLASS_FRAG = `uniform vec3 uLamps[5]; uniform vec3 uWarm; uniform vec3 uBody; uniform float uLit;
+uniform float u_fill, u_rimFill, u_rim, u_rimPower, u_rimWhite, u_spec, u_specPower, u_falloff, u_facing, u_glow, u_floor, u_base;
 varying vec3 vN; varying vec3 vNw; varying vec3 vW;
 void main(){
   vec3 N = normalize(vN); float rim = pow(1. - abs(N.z), u_rimPower);
@@ -59,20 +63,30 @@ void main(){
   float s = 0.;
   for (int i = 0; i < 5; i++) { vec3 d = uLamps[i] - vW; float k = length(d); s += ((1. - u_facing) + u_facing*max(dot(normalize(vNw), d/k), 0.)) / (1. + k*k*u_falloff); }
   s = (min(s, 1.5) + u_floor) * uLit;
-  vec3 col = uWarm*s*(u_glow + rim) + vec3(1.)*(rim*u_rimWhite + spec);
-  gl_FragColor = vec4(col, clamp(s*(u_fill + rim*u_rimFill) + rim*u_rim + spec*u_spec, 0., 1.));
+  vec3 col = uWarm*s*(u_glow + rim) + vec3(1.)*(rim*u_rimWhite + spec) + uBody;
+  gl_FragColor = vec4(col, clamp(s*(u_fill + rim*u_rimFill) + rim*u_rim + spec*u_spec + u_base, 0., 1.));
 }`;
 
 export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDone?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const done = useRef(onIntroDone);
   done.current = onIntroDone;
+  const played = useRef(false); // the intro ran to its end: a theme change rebuilds the scene without replaying it
+  // The page's theme: the `dark` class applyTheme keeps on <html>.
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
+  useEffect(() => {
+    const html = document.documentElement, sync = () => setDark(html.classList.contains('dark'));
+    const mo = new MutationObserver(sync); mo.observe(html, { attributes: true, attributeFilter: ['class'] }); sync();
+    return () => mo.disconnect();
+  }, []);
 
   useEffect(() => {
     const el = box.current!;
     const P = derive();
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, premultipliedAlpha: false });
+    // Dark was tuned on a straight-alpha canvas. On a light page that only greys the glass, so light composites
+    // premultiplied, which lets the glass's own colour through.
+    const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, premultipliedAlpha: !dark });
     r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setClearColor(0, 0);
     el.appendChild(r.domElement);
     const scene = new THREE.Scene();
@@ -92,8 +106,11 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
     const haloMat = new THREE.SpriteMaterial({ map: haloTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 });
     const bigHaloMat = haloMat.clone();
     const lamps = T_CELLS.map(() => new THREE.Vector3());
-    const U: Record<string, THREE.IUniform> = { uLamps: { value: lamps }, uWarm: { value: new THREE.Color(EASY.tint) }, uLit: { value: 0 } };
+    const U: Record<string, THREE.IUniform> = { uLamps: { value: lamps }, uWarm: { value: new THREE.Color(EASY.tint) }, uBody: { value: new THREE.Color(0) }, uLit: { value: 0 }, u_base: { value: 0 } };
     for (const k of ['fill', 'rimFill', 'rim', 'rimPower', 'rimWhite', 'spec', 'specPower', 'falloff', 'facing', 'glow', 'floor'] as const) U['u_' + k] = { value: P.glass[k] };
+    // Dark is the tuned look; light swaps in LIGHT.
+    if (!dark) { U.uBody!.value.set(LIGHT.body); U.u_base!.value = LIGHT.base; U.u_rim!.value = LIGHT.rim; }
+    const haloK = dark ? 1 : LIGHT.halo;
     const glassMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: U, vertexShader: GLASS_VERT, fragmentShader: GLASS_FRAG });
 
     const S = P.spacing, tBox = new RoundedBoxGeometry(1, 1, 1, 4, P.metal.radius), gBox = new RoundedBoxGeometry(0.96, 0.96, 0.96, 6, P.glass.radius);
@@ -114,7 +131,7 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
     tops.sort((a, b) => a.userData.k - b.userData.k);
     const big = new THREE.Sprite(bigHaloMat); big.scale.setScalar(P.halo.bigSize); big.position.set(0, 0.45 * S, 0); big.renderOrder = -2; g.add(big);
 
-    const playIntro = intro && !still;
+    const playIntro = intro && !still && !played.current;
     const t0 = performance.now();
     let ready = !playIntro, raf = 0;
     if (!playIntro) done.current?.();
@@ -130,7 +147,7 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
       });
       const gt = Math.max(0, t - 1700), lit = Math.min(1, gt / 700);
       glass.forEach(({ m, d }) => { const u = Math.min(1, Math.max(0, (gt - d * 110) / 450)); m.scale.setScalar(Math.max(0.001, easeBack(u))); });
-      if (t > 2600) { ready = true; done.current?.(); }
+      if (t > 2600) { ready = true; played.current = true; done.current?.(); }
       return lit;
     };
 
@@ -178,7 +195,7 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
       heat += ((stoked ? 1 : 0) - heat) * (1 - Math.exp(-dt / (stoked ? 0.12 : 0.35)));
       const t = now / 1000, f = still ? 1 : 1 + P.flicker * 0.18 * (0.5 * Math.sin(t * 1.3) + 0.3 * Math.sin(t * 3.1 + 1.7) + 0.2 * Math.sin(t * 7.7 + 4.1));
       tops.forEach((m) => ((m.material as THREE.MeshPhysicalMaterial).emissiveIntensity = (0.1 + (P.metal.glow - 0.1) * lit) * f * (1 + 1.5 * heat)));
-      haloMat.opacity = Math.min(1, P.halo.opacity * lit * f * (1 + 2.5 * heat)); bigHaloMat.opacity = Math.min(1, P.halo.bigOpacity * lit * f * (1 + 3 * heat)); U.uLit.value = lit * f * (1 + 1.2 * heat);
+      haloMat.opacity = Math.min(1, P.halo.opacity * lit * f * (1 + 2.5 * heat) * haloK); bigHaloMat.opacity = Math.min(1, P.halo.bigOpacity * lit * f * (1 + 3 * heat) * haloK); U.uLit.value = lit * f * (1 + 1.2 * heat);
       g.updateMatrixWorld(); tops.forEach((m, i) => m.getWorldPosition(lamps[i]));
       r.render(scene, cam);
       raf = requestAnimationFrame(loop);
@@ -192,7 +209,7 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
       [tBox, gBox].forEach((x) => x.dispose()); [metal, glassMat, haloMat, bigHaloMat, ...tops.map((m) => m.material as THREE.Material)].forEach((m) => m.dispose());
       brush.dispose(); pmrem.dispose(); scene.environment?.dispose(); r.dispose(); r.domElement.remove();
     };
-  }, [intro]);
+  }, [intro, dark]);
 
   return <div ref={box} aria-hidden className="size-full cursor-grab touch-none [&>canvas]:block [&>canvas]:size-full" />;
 }

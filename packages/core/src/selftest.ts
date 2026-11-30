@@ -645,6 +645,33 @@ async function agentCase(temps: string[]) {
   const turn = (await call(port, 'GET', '/api/activity')).body.entries.filter((e: any) => ['prompt', 'step', 'end'].includes(e.kind));
   assert.deepEqual(turn.map((e: any) => [e.kind, e.text, e.tool, e.added, e.removed, e.body]),
     [['prompt', 'Shorten it', undefined, undefined, undefined, undefined], ['step', 'a.md', 'Edit', 2, 5, undefined], ['end', '', undefined, undefined, undefined, 'Shortened.']]);
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'Again' });
+  await signal({ kind: 'idle', end: true, error: ' rate_limit ' });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.findLast((e: any) => e.kind === 'end').error, 'rate_limit');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'npm test', tool: 'Bash', failed: true, error: ' exit 1 ' });
+  const failedStep = (await call(port, 'GET', '/api/activity')).body.entries.at(-1);
+  assert.deepEqual([failedStep.failed, failedStep.error], [true, 'exit 1']);
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'step', text: 'x', failed: 'yes' })).status, 400);
+  // PreToolUse: the call in flight is memory only, on agentInfo.now until a step ends it; a start logs nothing.
+  const entriesBefore = (await call(port, 'GET', '/api/activity')).body.entries.length;
+  const started = await call(port, 'POST', '/api/turn', { event: 'start', text: 'npm test', tool: 'Bash' });
+  assert.equal(started.body.now.tool, 'Bash');
+  assert.equal((await source()).agentInfo.now.text, 'npm test');
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.length, entriesBefore, 'a start logs nothing');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit', added: 1, removed: 0 });
+  assert.equal((await source()).agentInfo.now, undefined, 'the step ends it');
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'start', text: 'x' })).status, 400, 'a start names its tool');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'x.md', tool: 'Read', agent: 'Explore' });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.at(-1).agent, 'Explore', 'a subagent step names its agent');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'p'.repeat(600) });
+  assert.equal((await call(port, 'GET', '/api/activity')).body.entries.at(-1).text.length, 600, 'a prompt keeps up to 4000 characters');
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'step', text: 'x', agent: 7 })).status, 400);
+  assert.equal((await signal({ kind: 'permission', text: 'Edit' })).waiting, 'permission');
+  await call(port, 'POST', '/api/turn', { event: 'start', text: 'a.md', tool: 'Edit' });
+  assert.equal((await source()).agentInfo.waiting, 'permission', 'a tool starting leaves its permission prompt up');
+  await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit' });
+  assert.equal((await source()).agentInfo.waiting, null, 'the tool ran, so its prompt was answered');
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', error: 7 })).status, 400);
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

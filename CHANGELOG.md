@@ -9,15 +9,24 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+The terminal is now the one place you talk to the agent, and Activity shows
+what each turn did: what started it, every tool call as it runs, and how it
+ended, including when it failed, was interrupted or is waiting on you. Home
+is new, with Trove's mark in 3D and your recents in one table, and it follows
+light and dark mode. The Files tree nests folders like `tree`.
+
 ### Added
 
 - Activity shows each agent turn: what started it, every tool call with lines changed, how long it took and its result. Sent comments stack into a new turn, and a batch sent while the agent is busy shows as Queued until it starts.
+- Activity says when a turn did not finish: Failed with the API error, Interrupted, Needs permission or Has a question. A tool call shows while it runs, a failed one shows in red, and a subagent's steps sit indented.
 - Add to agent (A) quotes a selection at the terminal's prompt, unsent.
 
 ### Changed
 
 - The terminal is the one place to talk to the agent. It floats beside Activity with its own size (⌘J), and holds the permission mode, Stop and Start. Chat's message box and threads are gone.
-- Home is new. Trove's mark builds itself when Home opens: the orange T drops in block by block and a cube of glass blocks lights up around it, then it settles beside the title. Drag the mark to spin it; it springs back. The recents are one table, with the tabs, a count and Open in its header bar and pinned rows first. Home is always dark. The intro plays at most every ten minutes and never with Reduce Motion on.
+- Home is new. Trove's mark builds itself when Home opens: the orange T drops in block by block and a cube of glass blocks lights up around it, then it settles beside the title. Drag the mark to spin it; it springs back. The recents are one table, with the tabs, a count and Open in its header bar and pinned rows first. Home and its mark follow the system's light and dark mode. The intro plays at most every ten minutes and never with Reduce Motion on.
 - The Files tree nests folders like `tree`, each one opening and closing on its own.
 - Starting Claude Code again after Stop resumes the same session instead of starting a new one.
 

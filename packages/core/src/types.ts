@@ -141,7 +141,7 @@ export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login'; // logi
  * waiting, waitingText and since: the last POST /api/signal (memory only; attach, detach, a send or a message of the
  * user's while it is idle clear it); null: working, or no signal yet.
  */
-export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; waiting: AgentWaiting | null; waitingText?: string; since: string | null }
+export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; waiting: AgentWaiting | null; waitingText?: string; since: string | null; now?: { tool: string; text: string; at: string } } // now: the tool call in flight (PreToolUse); memory only
 /** The label an agent gets when attach names none. */
 export const AGENT_LABELS: Record<AgentId, string> = { claude: 'Claude', codex: 'Codex', other: 'the agent' };
 
@@ -218,6 +218,9 @@ export interface Activity {
   tool?: string; // step: the tool's name; `text` is what it acted on
   added?: number; // step: lines an edit added
   removed?: number; // step: lines an edit removed
+  failed?: boolean; // step: the tool call failed; error says how
+  error?: string; // end: the API error the turn died on; step: the failed tool call's error
+  agent?: string; // step: the subagent type that made the call
 }
 export interface ActivityResponse { entries: Activity[] } // GET /api/activity: newest last, at most 600
 /** POST /api/message -> Activity. from defaults to 'user'; a user's message adds one line to events.log
@@ -276,9 +279,9 @@ export interface AgentBody { id: AgentId | null; label?: string } // POST /api/a
  * The last signal wins; 'working' clears waiting. text: the tool name or the notification's message, up to 200 chars.
  * end: the agent's turn is over, with reply as its last message; Activity closes the turn with it.
  */
-export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean } // end: the turn ended (Stop hook), reply its last message
-/** POST /api/turn -> Activity: Claude Code's hooks, a prompt submitted or a tool call finished. */
-export interface TurnBody { event: 'prompt' | 'step'; text: string; tool?: string; added?: number; removed?: number }
+export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string } // end: the turn ended (Stop hook), reply its last message
+/** POST /api/turn -> Activity: Claude Code's hooks, a prompt submitted or a tool call finished. start: a tool call began (PreToolUse); returns AgentInfo and logs nothing. */
+export interface TurnBody { event: 'prompt' | 'step' | 'start'; text: string; tool?: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
 export type SourceResponse = SourceInfo; // GET /api/source
 export type SettingsResponse = Settings; // GET /api/settings; POST /api/settings takes Partial<Settings>, returns Settings
 

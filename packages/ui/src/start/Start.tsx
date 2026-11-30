@@ -40,7 +40,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fail = (e: unknown) => void toast(errText(e));
 
 export function Start() {
-  useEffect(() => applyTheme('dark'), []); // the foundry look is dark; light mode keeps it
+  useEffect(() => applyTheme('system'), []); // Home has no settings of its own: it follows the system, as the Dock icon does
   useEffect(() => { document.title = 'Trove'; }, []);
   return (
     <TooltipProvider delayDuration={300}>

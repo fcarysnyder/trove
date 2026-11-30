@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// trove 0.8.0: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
+// trove 0.9.0: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
 
 // bin/trove.mjs
 import { existsSync as existsSync4, readFileSync as readFileSync5, realpathSync as realpathSync4, statSync as statSync3 } from "node:fs";
@@ -1997,6 +1997,7 @@ function createApp(o) {
   const unwait = () => {
     signal2 = { waiting: null, since: (/* @__PURE__ */ new Date()).toISOString() };
   };
+  let now = null;
   const resumed = () => {
     if (signal2.waiting === "idle") unwait();
   };
@@ -2004,7 +2005,8 @@ function createApp(o) {
     ...agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere } : { id: "other", label: AGENT_LABELS.other, connected: false, at: null },
     waiting: signal2.waiting,
     ...signal2.text ? { waitingText: signal2.text } : {},
-    since: signal2.since
+    since: signal2.since,
+    ...now ? { now } : {}
   });
   const Who = () => {
     const l3 = agentInfo().label;
@@ -2137,12 +2139,12 @@ function createApp(o) {
     note("release", rel, { paths: [rel], ...said });
     return true;
   }
-  function tick(now = Date.now()) {
+  function tick(now2 = Date.now()) {
     for (const [rel, w] of working) {
       const h2 = hashOf(rel);
       if (h2 === w.hash) continue;
-      if (h2 !== w.last) Object.assign(w, { last: h2, at: now });
-      else if (now - w.at >= quietMs) release(rel);
+      if (h2 !== w.last) Object.assign(w, { last: h2, at: now2 });
+      else if (now2 - w.at >= quietMs) release(rel);
     }
     follow();
   }
@@ -2286,8 +2288,8 @@ function createApp(o) {
       if (!rel) return [404, { error: "not in the review set" }];
       if (working.has(rel)) return BUSY();
       if (rejected.has(rel)) return REJECTED;
-      const now = hashOf(rel);
-      if (now !== hash) return [409, { error: "The file changed; read it again before accepting", hash: now }];
+      const now2 = hashOf(rel);
+      if (now2 !== hash) return [409, { error: "The file changed; read it again before accepting", hash: now2 }];
       repo.accept(rel);
       updated.delete(rel);
       skipped.delete(rel);
@@ -2572,12 +2574,13 @@ function createApp(o) {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    "POST /api/signal": (_2, { kind, text, reply, end }) => {
+    "POST /api/signal": (_2, { kind, text, reply, end, error }) => {
       if (!["permission", "question", "idle", "login", "working"].includes(kind)) return [400, { error: "kind is permission, question, idle, login or working" }];
-      if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string") return [400, { error: "text and reply are strings" }];
+      if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
       if (end === true) {
+        now = null;
         const body = reply?.trim().slice(0, 2e4);
-        note("end", "", { from: "agent", ...body ? { body } : {} });
+        note("end", "", { from: "agent", ...body ? { body } : {}, ...error?.trim() ? { error: error.trim().slice(0, 300) } : {} });
       }
       if (kind === "login" && signal2.waiting !== "login") note("login", agentInfo().label);
       if (kind === "working") unwait();
@@ -2585,11 +2588,25 @@ function createApp(o) {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    "POST /api/turn": (_2, { event, text, tool, added, removed }) => {
+    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2 }) => {
       const count = (n) => n === void 0 || Number.isInteger(n) && n >= 0;
-      if (event !== "prompt" && event !== "step" || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || !count(added) || !count(removed))
-        return [400, { error: "event is prompt or step, text a string, added and removed counts" }];
-      const e = note(event, text.trim().slice(0, 500), { ...tool ? { tool: tool.slice(0, 60) } : {}, ...added !== void 0 ? { added } : {}, ...removed !== void 0 ? { removed } : {} });
+      if (event !== "prompt" && event !== "step" && event !== "start" || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string")
+        return [400, { error: "event is prompt, step or start, text a string, a tool on start, added and removed counts, failed a boolean, error and agent strings" }];
+      resumed();
+      if (event === "start") {
+        now = { tool: tool.slice(0, 60), text: text.trim().slice(0, 500), at: (/* @__PURE__ */ new Date()).toISOString() };
+        return [200, agentInfo()];
+      }
+      now = null;
+      if (signal2.waiting === "permission" || signal2.waiting === "question") unwait();
+      const e = note(event, text.trim().slice(0, event === "prompt" ? 4e3 : 500), {
+        ...tool ? { tool: tool.slice(0, 60) } : {},
+        ...added !== void 0 ? { added } : {},
+        ...removed !== void 0 ? { removed } : {},
+        ...failed ? { failed: true } : {},
+        ...typeof error === "string" && error.trim() ? { error: error.trim().slice(0, 300) } : {},
+        ...typeof agent2 === "string" && agent2 ? { agent: agent2.slice(0, 60) } : {}
+      });
       return [200, e];
     },
     // `trove attach` / `trove detach`: who is on the other end of the loop. id null clears it.
@@ -2620,6 +2637,7 @@ function createApp(o) {
       agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id));
       attachedHere = id !== null;
       signal2 = { waiting: null, since: null };
+      now = null;
       saveState();
       if (agent) note("attach", agent.label);
       return [200, agentInfo()];
@@ -3424,6 +3442,32 @@ async function agentCase(temps) {
     turn.map((e) => [e.kind, e.text, e.tool, e.added, e.removed, e.body]),
     [["prompt", "Shorten it", void 0, void 0, void 0, void 0], ["step", "a.md", "Edit", 2, 5, void 0], ["end", "", void 0, void 0, void 0, "Shortened."]]
   );
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "Again" });
+  await signal2({ kind: "idle", end: true, error: " rate_limit " });
+  assert.equal((await call(port, "GET", "/api/activity")).body.entries.findLast((e) => e.kind === "end").error, "rate_limit");
+  await call(port, "POST", "/api/turn", { event: "step", text: "npm test", tool: "Bash", failed: true, error: " exit 1 " });
+  const failedStep = (await call(port, "GET", "/api/activity")).body.entries.at(-1);
+  assert.deepEqual([failedStep.failed, failedStep.error], [true, "exit 1"]);
+  assert.equal((await call(port, "POST", "/api/turn", { event: "step", text: "x", failed: "yes" })).status, 400);
+  const entriesBefore = (await call(port, "GET", "/api/activity")).body.entries.length;
+  const started = await call(port, "POST", "/api/turn", { event: "start", text: "npm test", tool: "Bash" });
+  assert.equal(started.body.now.tool, "Bash");
+  assert.equal((await source()).agentInfo.now.text, "npm test");
+  assert.equal((await call(port, "GET", "/api/activity")).body.entries.length, entriesBefore, "a start logs nothing");
+  await call(port, "POST", "/api/turn", { event: "step", text: "a.md", tool: "Edit", added: 1, removed: 0 });
+  assert.equal((await source()).agentInfo.now, void 0, "the step ends it");
+  assert.equal((await call(port, "POST", "/api/turn", { event: "start", text: "x" })).status, 400, "a start names its tool");
+  await call(port, "POST", "/api/turn", { event: "step", text: "x.md", tool: "Read", agent: "Explore" });
+  assert.equal((await call(port, "GET", "/api/activity")).body.entries.at(-1).agent, "Explore", "a subagent step names its agent");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "p".repeat(600) });
+  assert.equal((await call(port, "GET", "/api/activity")).body.entries.at(-1).text.length, 600, "a prompt keeps up to 4000 characters");
+  assert.equal((await call(port, "POST", "/api/turn", { event: "step", text: "x", agent: 7 })).status, 400);
+  assert.equal((await signal2({ kind: "permission", text: "Edit" })).waiting, "permission");
+  await call(port, "POST", "/api/turn", { event: "start", text: "a.md", tool: "Edit" });
+  assert.equal((await source()).agentInfo.waiting, "permission", "a tool starting leaves its permission prompt up");
+  await call(port, "POST", "/api/turn", { event: "step", text: "a.md", tool: "Edit" });
+  assert.equal((await source()).agentInfo.waiting, null, "the tool ran, so its prompt was answered");
+  assert.equal((await call(port, "POST", "/api/signal", { kind: "idle", error: 7 })).status, 400);
   await app.close();
   ({ app, port } = await listen({ root, agent: "claude" }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ["Claude", true], "the serving agent is attached");
@@ -3676,7 +3720,7 @@ function lastReply(input) {
   }
   return void 0;
 }
-var QUIET = /* @__PURE__ */ new Set(["TodoWrite", "ToolSearch", "Monitor", "TaskOutput"]);
+var QUIET = /* @__PURE__ */ new Set(["TodoWrite", "ToolSearch", "Monitor", "TaskOutput", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]);
 var lines = (t) => typeof t === "string" && t ? t.split("\n").length : 0;
 function stepOf(input) {
   const tool = input.tool_name, i = input.tool_input ?? {};
@@ -3684,12 +3728,12 @@ function stepOf(input) {
   if (tool === "Bash" && /trove\.mjs|\btrove (attach|info|done|say|signal)\b/.test(String(i.command))) return null;
   const file = i.file_path ?? i.notebook_path;
   const inside = typeof file === "string" && typeof input.cwd === "string" ? relative2(input.cwd, file) : "";
-  const text = String((typeof file === "string" ? inside && !inside.startsWith("..") ? inside : basename5(file) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? "").split("\n")[0];
+  const text = String((typeof file === "string" ? inside && !inside.startsWith("..") ? inside : basename5(file) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? i.skill ?? i.questions?.[0]?.question ?? "").split("\n")[0];
   const edits = tool === "MultiEdit" && Array.isArray(i.edits) ? i.edits : tool === "Edit" ? [i] : null;
   const diff = edits ? { added: edits.reduce((n, e) => n + lines(e.new_string), 0), removed: edits.reduce((n, e) => n + lines(e.old_string), 0) } : tool === "Write" ? { added: lines(i.content) } : {};
-  return { event: "step", tool, text, ...diff };
+  return { event: "step", tool, text, ...diff, ...typeof input.agent_id === "string" ? { agent: String(input.agent_type ?? "agent") } : {} };
 }
-var HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
+var HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 var NOTIFIED = { permission_prompt: "permission", elicitation_dialog: "question", idle_prompt: "idle" };
 async function signal(kind, values) {
   let input = {};
@@ -3704,8 +3748,8 @@ async function signal(kind, values) {
   const what = kind === "notification" ? NOTIFIED[
     /** @type {keyof typeof NOTIFIED} */
     input.notification_type
-  ] : kind;
-  if (!["permission", "question", "idle", "working", "prompt", "step"].includes(what ?? "")) return;
+  ] : kind === "permission" && input.tool_name === "AskUserQuestion" ? "question" : kind;
+  if (!["permission", "question", "idle", "working", "prompt", "tool", "step", "step-failed", "failed"].includes(what ?? "")) return;
   const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
   if (what === "step") {
@@ -3713,9 +3757,26 @@ async function signal(kind, values) {
     if (step) await call(port, "POST", "/api/turn", step);
     return;
   }
+  if (what === "tool") {
+    const step = stepOf(input);
+    if (step) await call(port, "POST", "/api/turn", { event: "start", tool: step.tool, text: step.text });
+    return;
+  }
+  if (what === "step-failed") {
+    const step = stepOf(input);
+    const error = (typeof input.error === "string" ? input.error.trim().split("\n")[0] : "") || (input.is_interrupt === true ? "interrupted" : "");
+    if (step) await call(port, "POST", "/api/turn", { event: "step", tool: step.tool, text: step.text, failed: true, ...error ? { error } : {}, ...step.agent ? { agent: step.agent } : {} });
+    return;
+  }
   if (what === "prompt") {
     if (typeof input.prompt === "string" && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, "POST", "/api/turn", { event: "prompt", text: input.prompt });
     await call(port, "POST", "/api/signal", { kind: "working" });
+    return;
+  }
+  if (what === "failed") {
+    const reply2 = lastReply(input);
+    const error = [input.error, input.error_details].filter((x2) => typeof x2 === "string" && x2.trim()).join(": ") || "error";
+    await call(port, "POST", "/api/signal", { kind: "idle", end: true, error, ...reply2 ? { reply: reply2 } : {} });
     return;
   }
   const text = typeof input.tool_name === "string" ? input.tool_name : typeof input.message === "string" ? input.message : void 0;

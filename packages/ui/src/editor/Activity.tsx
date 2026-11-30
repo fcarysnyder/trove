@@ -23,10 +23,11 @@ export function useUnread(open: boolean) {
   const entries = useStore((s) => s.activity);
   const newest = entries.at(-1)?.at ?? '';
   const [seen, setSeen] = useState(() => load<string | null>('history-seen', null));
+  const items = useMemo(() => turnsOf(entries), [entries]);
   useEffect(() => {
     if ((open || seen === null) && newest && newest !== seen) { setSeen(newest); save('history-seen', newest); }
   }, [open, newest, seen]);
-  return open || !seen ? 0 : entries.filter((e) => e.kind === 'end' && e.at > seen).length;
+  return open || !seen ? 0 : items.filter((x) => x.type === 'turn' && x.source !== 'edit' && !!x.endedAt && x.endedAt > seen).length;
 }
 
 const MODES: Record<AgentMode, string> = { bypass: 'Bypass', auto: 'Auto', ask: 'Ask' };
@@ -59,25 +60,26 @@ function Markdown({ text }: { text: string }) {
   return <div className="block-body msg" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-const ICONS: Record<string, LucideIcon> = { Read: FileText, Edit: FilePen, MultiEdit: FilePen, Write: FilePen, NotebookEdit: FilePen, Grep: Search, Glob: Search, Bash: SquareTerminal, WebFetch: Globe, WebSearch: Globe, Released: Check };
-const VERBS: Record<string, string> = { Grep: 'Search', Glob: 'Find', Bash: 'Run', MultiEdit: 'Edit', NotebookEdit: 'Edit', WebFetch: 'Fetch', WebSearch: 'Search' };
+const ICONS: Record<string, LucideIcon> = { Read: FileText, Edit: FilePen, MultiEdit: FilePen, Write: FilePen, NotebookEdit: FilePen, Grep: Search, Glob: Search, Bash: SquareTerminal, WebFetch: Globe, WebSearch: Globe, Released: Check, AskUserQuestion: MessageCircleQuestion, Agent: Bot, Task: Bot };
+const VERBS: Record<string, string> = { Grep: 'Search', Glob: 'Find', Bash: 'Run', MultiEdit: 'Edit', NotebookEdit: 'Edit', WebFetch: 'Fetch', WebSearch: 'Search', AskUserQuestion: 'Ask', Task: 'Agent' };
 const SOURCES: Record<Source, [LucideIcon, string]> = { chat: [SquareTerminal, 'Terminal'], quote: [AtSign, 'Add to agent'], comment: [MessageSquarePlus, 'Comment'], explain: [MessageCircleQuestion, 'Explain'], edit: [Pencil, 'Your edit'], agent: [Bot, 'Agent'] };
 const span = (from: string, to: string) => {
   const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, '0')}m`;
 };
 
-function StepRow({ s }: { s: Step }) {
+function StepRow({ s, live }: { s: Step; live?: boolean }) {
   const files = useStore((x) => x.files);
   const Icon = ICONS[s.tool] ?? Wrench;
   const file = files.find((f) => f.path === s.text || f.path.endsWith(`/${s.text}`));
-  const label = s.text.includes('/') && (file || ICONS[s.tool] === FilePen || s.tool === 'Read') ? nameOf(s.text) : s.text;
-  const body = <><span className="shrink-0 font-medium text-foreground">{VERBS[s.tool] ?? s.tool}</span><span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{label}</span></>;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(s.tool);
+  const label = mcp && !s.text ? mcp[1]! : s.text.includes('/') && (file || ICONS[s.tool] === FilePen || s.tool === 'Read') ? nameOf(s.text) : s.text;
+  const body = <><span className="shrink-0 font-medium text-foreground">{mcp ? mcp[2]!.replaceAll('_', ' ') : VERBS[s.tool] ?? s.tool}</span><span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{label}</span></>;
   return (
-    <li className="flex min-h-6 items-center gap-2 text-xs">
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-      {file ? <button title={file.path} onClick={() => void reveal(file.path)} className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{body}</button>
-        : <span title={s.text} className="flex min-w-0 items-center gap-1.5">{body}</span>}
+    <li className={cn('flex min-h-6 items-center gap-2 text-xs', s.agent && 'pl-4')}>
+      {live ? <Spinner className="size-3.5 shrink-0 text-primary" /> : <Icon className={cn('size-3.5 shrink-0', s.failed ? 'text-destructive' : 'text-muted-foreground')} aria-hidden />}
+      {file ? <button title={s.error ?? file.path} onClick={() => void reveal(file.path)} className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{body}</button>
+        : <span title={s.error ?? s.text} className="flex min-w-0 items-center gap-1.5">{body}</span>}
       {!!s.added && <span className="shrink-0 text-good tabular-nums">+{s.added}</span>}
       {!!s.removed && <span className="shrink-0 text-destructive tabular-nums">-{s.removed}</span>}
     </li>
@@ -112,8 +114,8 @@ function Event({ id, node, children }: { id: string; node: ReactNode; children: 
   );
 }
 const NODE = 'flex size-6 items-center justify-center rounded-full [&_svg]:size-3';
-const TONES = { done: 'bg-muted text-muted-foreground', running: 'bg-primary/15 text-primary', queued: 'border border-dashed text-muted-foreground', interrupted: 'bg-destructive/12 text-destructive' };
-const BADGES = { running: 'border-primary/25 bg-primary/10 text-primary', queued: 'bg-muted/50 text-muted-foreground', interrupted: 'border-destructive/25 bg-destructive/10 text-destructive' };
+const TONES = { done: 'bg-muted text-muted-foreground', running: 'bg-primary/15 text-primary', needs: 'bg-dirty/15 text-dirty', queued: 'border border-dashed text-muted-foreground', interrupted: 'bg-destructive/12 text-destructive', failed: 'bg-destructive/12 text-destructive' };
+const BADGES = { running: 'border-primary/25 bg-primary/10 text-primary', needs: 'border-dirty/25 bg-dirty/10 text-dirty', queued: 'bg-muted/50 text-muted-foreground', interrupted: 'border-destructive/25 bg-destructive/10 text-destructive', failed: 'border-destructive/25 bg-destructive/10 text-destructive' };
 
 function DividerRow({ d }: { d: Divider }) {
   const pty = !!window.trove?.pty;
@@ -145,14 +147,17 @@ function DividerRow({ d }: { d: Divider }) {
 
 function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: boolean; toggle: () => void }) {
   const n = useNames();
-  const running = t.state === 'running' && live;
+  const waiting = useStore((s) => s.source?.agentInfo?.waiting);
+  const running = t.state === 'running' && live && waiting !== 'idle';
+  const needs = running && (waiting === 'permission' || waiting === 'question') ? waiting : null;
+  const now = useStore((s) => s.source?.agentInfo?.now);
+  const doing = running && now ? now : null;
   const elapsed = useElapsed(running ? t.at : null);
   const title = t.source === 'chat' ? firstLine(t.title) || t.title : t.title;
-  const tone = running ? 'running' : t.state === 'running' ? 'interrupted' : t.state === 'queued' ? 'queued' : 'done';
-  const signedOut = useStore((s) => s.source?.agentInfo?.waiting === 'login');
-  const status = tone === 'running' ? 'Working' : tone === 'interrupted' ? 'Interrupted' : tone === 'queued' ? (signedOut ? 'Waiting for sign-in' : live ? 'Queued' : `Waiting for ${n.agent}`) : null;
+  const tone = needs ? 'needs' : running ? 'running' : t.state === 'running' ? 'interrupted' : t.state === 'failed' ? 'failed' : t.state === 'queued' ? 'queued' : 'done';
+  const status = tone === 'needs' ? (needs === 'question' ? 'Has a question' : 'Needs permission') : tone === 'running' ? 'Working' : tone === 'interrupted' ? 'Interrupted' : tone === 'failed' ? 'Failed' : tone === 'queued' ? (waiting === 'login' ? 'Waiting for sign-in' : live ? 'Queued' : `Waiting for ${n.agent}`) : null;
   const said = t.result ? firstLine(t.result) : '';
-  const more = !!t.batch || t.steps.length > 0 || (!!t.result && said !== t.result.trim());
+  const more = !!t.batch || t.steps.length > 0 || !!doing || (!!t.result && said !== t.result.trim());
   const took = running ? elapsed : t.endedAt && t.endedAt !== t.at && t.source !== 'edit' ? span(t.at, t.endedAt) : '';
   const meta = [ago(t.at), took === '0s' ? '' : took, t.steps.length ? `${t.steps.length} ${t.steps.length === 1 ? 'step' : 'steps'}` : ''].filter(Boolean).join(' · ');
   const [Source, label] = SOURCES[t.source];
@@ -160,7 +165,7 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   // The file this turn changed, as the review lists it: clicking the turn shows its changes there.
   const file = t.source === 'edit' ? undefined : t.paths.map((p) => files.find((f) => f.path === p || p.endsWith(`/${f.path}`))?.path).find(Boolean);
   return (
-    <Event id={t.id} node={<span title={label} className={cn(NODE, TONES[tone])}>{running ? <Spinner /> : <Source aria-label={label} />}</span>}>
+    <Event id={t.id} node={<span title={label} className={cn(NODE, TONES[tone])}>{running && !needs ? <Spinner /> : <Source aria-label={label} />}</span>}>
       <div className="relative">
         <button onClick={file ? () => void showEdits(file) : t.file ? () => void reveal(t.file!) : more ? toggle : undefined} title={file ? `Show the changes in ${nameOf(file)}` : undefined}
           className={cn('group -mx-1.5 -mt-0.5 block w-[calc(100%+12px)] rounded-md py-0.5 pr-7 pl-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', more || t.file || file ? 'hover:bg-muted/50' : 'cursor-default')}>
@@ -169,6 +174,7 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
             {status && <span className={cn('shrink-0 rounded-sm border px-1 text-[11px] leading-4', BADGES[tone as keyof typeof BADGES])}>{status}</span>}
           </span>
           {said && said !== title && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{said}</span>}
+          {t.error && <span className="mt-0.5 line-clamp-2 text-xs text-destructive">{t.error}</span>}
           <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/75 tabular-nums">{meta}</span>
         </button>
         {more && <button aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} onClick={toggle}
@@ -179,7 +185,7 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
       {open && more && (
         <div className="mt-2">
           {t.batch && <Sent e={t.batch} />}
-          {t.steps.length > 0 && <ul>{t.steps.map((s) => <StepRow key={s.id} s={s} />)}</ul>}
+          {(t.steps.length > 0 || doing) && <ul>{t.steps.map((s) => <StepRow key={s.id} s={s} />)}{doing && <StepRow live s={{ id: 'now', tool: doing.tool, text: doing.text, at: doing.at }} />}</ul>}
           {t.result && said !== t.result.trim() && <div className="mt-2 text-body"><Markdown text={t.result} /></div>}
         </div>
       )}
@@ -227,8 +233,8 @@ export function ActivityFeed() {
         <ol ref={list} className="p-3">
           {shown.map((x) => (x.type === 'divider'
             ? <DividerRow key={x.id} d={x} />
-            : <TurnRow key={x.id} t={x} live={live} open={flipped[x.id] ?? (x.state !== 'done' && !(x.state === 'queued' && !live))}
-                toggle={() => setFlipped((f) => ({ ...f, [x.id]: !(f[x.id] ?? x.state !== 'done') }))} />))}
+            : <TurnRow key={x.id} t={x} live={live} open={flipped[x.id] ?? ((x.state === 'running' || x.state === 'queued') && !(x.state === 'queued' && !live))}
+                toggle={() => setFlipped((f) => ({ ...f, [x.id]: !(f[x.id] ?? (x.state === 'running' || x.state === 'queued')) }))} />))}
         </ol>
       )}
       <div ref={end} />

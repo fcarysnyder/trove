@@ -323,6 +323,9 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
   proc.onExit(({ exitCode }) => {
     session.exitCode = exitCode;
     send('trove:pty:exit', exitCode);
+    // The agent is gone: Activity closes its open turn and shows the disconnect. Only when the server's agent is dead too
+    // (one attached from another terminal stays), and not on quit, so the next launch still names the agent.
+    if (s.pty === session && !quitting) void call(s.port, 'GET', '/api/source').then((r) => (r.body?.agentInfo?.connected ? null : call(s.port, 'POST', '/api/agent', { id: null }))).catch(() => {});
   });
   s.pty = session;
 }
@@ -506,7 +509,7 @@ function openStart(): void {
     maximizable: false,
     fullscreenable: false,
     show: false,
-    backgroundColor: '#111111',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#ffffff',
     title: 'Trove',
     ...frame,
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -734,7 +737,8 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => { for (const s of sources) killPty(s); });
+let quitting = false;
+app.on('before-quit', () => { quitting = true; for (const s of sources) killPty(s); });
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

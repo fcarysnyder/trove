@@ -9,7 +9,7 @@
 //   trove done <file> [--note "<markdown>" | --note -] [--root <repo> | --port N]
 //   trove say "<markdown>" | say - [--file <path>]... [--re <entry id>] [--root <repo> | --port N]   (-: the text from stdin)
 //   trove ask "<question>" | reply "<summary>" | ask --clear [--root <repo> | --port N]
-//   trove signal permission|question|idle|working|notification|prompt|step [--port N]   (the plugin's hooks; stdin: the hook's JSON)
+//   trove signal permission|question|idle|working|notification|prompt|tool|step|step-failed|failed [--port N]   (the plugin's hooks; stdin: the hook's JSON)
 // Without --port these find the server running on --root's repository, else on its folder or the nearest one above
 // (default: the current directory). --folder serves a folder inside a repository as a folder: no git writes.
 //   trove --selftest
@@ -76,7 +76,7 @@ function lastReply(/** @type {any} */ input) {
   return undefined;
 }
 
-const QUIET = new Set(['TodoWrite', 'ToolSearch', 'Monitor', 'TaskOutput']); // the agent's bookkeeping, not work to show
+const QUIET = new Set(['TodoWrite', 'ToolSearch', 'Monitor', 'TaskOutput', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']); // the agent's bookkeeping, not work to show
 const lines = (/** @type {unknown} */ t) => (typeof t === 'string' && t ? t.split('\n').length : 0);
 
 /** A PostToolUse hook's input as one Activity step: the tool, what it acted on, and an edit's lines; null for bookkeeping. */
@@ -86,15 +86,15 @@ function stepOf(/** @type {any} */ input) {
   if (tool === 'Bash' && /trove\.mjs|\btrove (attach|info|done|say|signal)\b/.test(String(i.command))) return null;
   const file = i.file_path ?? i.notebook_path;
   const inside = typeof file === 'string' && typeof input.cwd === 'string' ? relative(input.cwd, file) : '';
-  const text = String((typeof file === 'string' ? (inside && !inside.startsWith('..') ? inside : basename(file)) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? '').split('\n')[0];
+  const text = String((typeof file === 'string' ? (inside && !inside.startsWith('..') ? inside : basename(file)) : null) ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.description ?? i.skill ?? i.questions?.[0]?.question ?? '').split('\n')[0];
   const edits = tool === 'MultiEdit' && Array.isArray(i.edits) ? i.edits : tool === 'Edit' ? [i] : null;
   const diff = edits ? { added: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.new_string), 0), removed: edits.reduce((/** @type {number} */ n, /** @type {any} */ e) => n + lines(e.old_string), 0) }
     : tool === 'Write' ? { added: lines(i.content) } : {};
-  return { event: 'step', tool, text, ...diff };
+  return { event: 'step', tool, text, ...diff, ...(typeof input.agent_id === 'string' ? { agent: String(input.agent_type ?? 'agent') } : {}) };
 }
 
 /** Claude Code's own commands, which are not a turn of work: no row in Activity. */
-const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
+const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 
 // A Claude Code Notification's type -> what the page shows; other types are not signals.
 const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', idle_prompt: 'idle' };
@@ -114,14 +114,29 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
     process.stdin.destroy();
     try { input = JSON.parse(String(text)) ?? {}; } catch {}
   }
-  const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind;
-  if (!['permission', 'question', 'idle', 'working', 'prompt', 'step'].includes(what ?? '')) return;
+  // AskUserQuestion's prompt is a question, not a permission.
+  const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind === 'permission' && input.tool_name === 'AskUserQuestion' ? 'question' : kind;
+  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
   const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
   if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
+  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text }); return; }
+  if (what === 'step-failed') {
+    const step = stepOf(input);
+    const error = (typeof input.error === 'string' ? input.error.trim().split('\n')[0] : '') || (input.is_interrupt === true ? 'interrupted' : '');
+    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}) });
+    return;
+  }
   if (what === 'prompt') {
     if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
     await call(port, 'POST', '/api/signal', { kind: 'working' });
+    return;
+  }
+  if (what === 'failed') {
+    const reply = lastReply(input);
+    // error is the category (rate_limit); error_details says what happened (429 Too Many Requests).
+    const error = [input.error, input.error_details].filter((x) => typeof x === 'string' && x.trim()).join(': ') || 'error';
+    await call(port, 'POST', '/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
     return;
   }
   const text = typeof input.tool_name === 'string' ? input.tool_name : typeof input.message === 'string' ? input.message : undefined;

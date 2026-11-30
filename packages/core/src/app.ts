@@ -145,12 +145,14 @@ export function createApp(o: AppOptions): App {
   // What the agent waits on the user for, from its hooks or the desktop's terminal (POST /api/signal). Memory only.
   let signal: { waiting: AgentWaiting | null; text?: string; since: string | null } = { waiting: null, since: null };
   const unwait = () => { signal = { waiting: null, since: new Date().toISOString() }; };
+  // ponytail: one slot; parallel tool calls show the last started, cleared by the first to finish
+  let now: { tool: string; text: string; at: string } | null = null;
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
   const agentInfo = (): AgentInfo => ({
     ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
-    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since,
+    waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(now ? { now } : {}),
   });
   const Who = () => { const l = agentInfo().label; return l[0].toUpperCase() + l.slice(1); };
   const BUSY = (): Result => [409, { error: `${Who()} is working on this file` }];
@@ -633,12 +635,13 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end }) => {
+    'POST /api/signal': (_, { kind, text, reply, end, error }) => {
       if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
-      if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string')) return [400, { error: 'text and reply are strings' }];
+      if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
+        now = null;
         const body = reply?.trim().slice(0, 20000);
-        note('end', '', { from: 'agent', ...(body ? { body } : {}) });
+        note('end', '', { from: 'agent', ...(body ? { body } : {}), ...(error?.trim() ? { error: error.trim().slice(0, 300) } : {}) });
       }
       if (kind === 'login' && signal.waiting !== 'login') note('login', agentInfo().label);
       if (kind === 'working') unwait();
@@ -646,11 +649,18 @@ export function createApp(o: AppOptions): App {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    'POST /api/turn': (_, { event, text, tool, added, removed }) => {
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent }) => {
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
-      if ((event !== 'prompt' && event !== 'step') || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || !count(added) || !count(removed))
-        return [400, { error: 'event is prompt or step, text a string, added and removed counts' }];
-      const e = note(event, text.trim().slice(0, 500), { ...(tool ? { tool: tool.slice(0, 60) } : {}), ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}) });
+      if ((event !== 'prompt' && event !== 'step' && event !== 'start') || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
+        || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string'))
+        return [400, { error: 'event is prompt, step or start, text a string, a tool on start, added and removed counts, failed a boolean, error and agent strings' }];
+      resumed();
+      if (event === 'start') { now = { tool: tool!.slice(0, 60), text: text.trim().slice(0, 500), at: new Date().toISOString() }; return [200, agentInfo()]; }
+      now = null;
+      // A tool call finished, so its prompt was answered; a new prompt starts clean.
+      if (signal.waiting === 'permission' || signal.waiting === 'question') unwait();
+      const e = note(event, text.trim().slice(0, event === 'prompt' ? 4000 : 500), { ...(tool ? { tool: tool.slice(0, 60) } : {}), ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}),
+        ...(failed ? { failed: true } : {}), ...(typeof error === 'string' && error.trim() ? { error: error.trim().slice(0, 300) } : {}), ...(typeof agent === 'string' && agent ? { agent: agent.slice(0, 60) } : {}) });
       return [200, e];
     },
     // `trove attach` / `trove detach`: who is on the other end of the loop. id null clears it.
@@ -679,6 +689,7 @@ export function createApp(o: AppOptions): App {
       agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id));
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
+      now = null;
       saveState();
       if (agent) note('attach', agent.label);
       return [200, agentInfo()];

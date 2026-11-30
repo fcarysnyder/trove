@@ -40,6 +40,25 @@ describe('turnsOf', () => {
     expect(out.map((x) => x.type)).toEqual(['divider', 'turn', 'divider']);
     expect((out[1] as Turn).state).toBe('done');
   });
+  it('marks a turn that ended on an API error as failed', () => {
+    const [t] = turns(e('prompt', 'Go'), e('step', 'a.md', { tool: 'Read' }), e('end', '', { from: 'agent', error: 'rate_limit' }));
+    expect([t!.state, t!.error, !!t!.endedAt]).toEqual(['failed', 'rate_limit', true]);
+  });
+  it('keeps a failed step with its error and no edit path', () => {
+    const [t] = turns(e('prompt', 'Go'), e('step', 'a.md', { tool: 'Edit', failed: true, error: 'no match' }), e('end', '', { from: 'agent', body: 'Done.' }));
+    expect([t!.steps[0]!.failed, t!.steps[0]!.error, t!.paths]).toEqual([true, 'no match', []]);
+  });
+  it('finishes each queued batch when its file comes back, even inside one open turn', () => {
+    const list = turns(e('batch', 'a', { comments: 1, paths: ['a.md'] }), e('batch', 'b', { comments: 1, paths: ['b.md'] }),
+      e('step', 'a.md', { tool: 'Edit' }), e('release', 'a.md', { paths: ['a.md'] }),
+      e('step', 'b.md', { tool: 'Edit' }), e('release', 'b.md', { paths: ['b.md'] }), e('end', '', { from: 'agent', body: 'Both.' }));
+    expect(list.map((t) => t.state)).toEqual(['done', 'done']);
+    expect(list[1]!.steps.map((s) => s.tool)).toContain('Released');
+  });
+  it('keeps the subagent a step ran under', () => {
+    const [t] = turns(e('prompt', 'Go'), e('step', 'x.md', { tool: 'Read', agent: 'Explore' }), e('end', '', { from: 'agent', body: 'Done.' }));
+    expect(t!.steps[0]!.agent).toBe('Explore');
+  });
 });
 
 it('names each row by what started it', () => {
@@ -61,6 +80,23 @@ it('shows a sign-out as its own event', () => {
 it('gives a notification-woken turn to its batch, not the notice', () => {
   const list = turns(e('batch', 'b', { comments: 1, paths: ['docs/a.md'] }), e('prompt', '<task-notification>\n<task-id>x</task-id>'), e('step', 'docs/a.md', { tool: 'Edit' }), e('end', '', { from: 'agent', body: 'Done.' }));
   expect(list.map((t) => [t.source, t.title, t.state])).toEqual([['comment', '1 comment on a.md', 'done']]);
+});
+
+it('keeps a batch queued until every file it was sent on is back', () => {
+  const list = [e('prompt', 'Chat'), e('batch', 'b', { comments: 2, paths: ['a.md', 'b.md'] }), e('release', 'a.md', { paths: ['a.md'] })];
+  expect(turns(...list).map((t) => t.state)).toEqual(['running', 'queued']);
+  list.push(e('release', 'b.md', { paths: ['b.md'] }));
+  expect(turns(...list).map((t) => t.state)).toEqual(['running', 'done']);
+});
+
+it('credits a release to the running turn, not an older one that touched the file', () => {
+  const [old, now] = turns(e('prompt', 'Old'), e('step', 'c.md', { tool: 'Edit' }), e('end', '', { body: 'old done' }),
+    e('prompt', 'Now'), e('step', 'x', { tool: 'Bash' }), e('release', 'c.md', { paths: ['c.md'], body: 'Released note' }));
+  expect([old!.result, old!.steps.length, now!.result, now!.steps.at(-1)!.tool]).toEqual(['old done', 1, 'Released note', 'Released']);
+});
+
+it('skips Claude Code\'s own commands but keeps custom ones that share a prefix', () => {
+  expect(turns(e('prompt', '/compact keep the plan'), e('prompt', '/status-report'), e('end', '')).map((t) => t.title)).toEqual(['/status-report']);
 });
 
 it('firstLine takes the first sentence without markdown', () => {
