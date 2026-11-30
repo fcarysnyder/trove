@@ -12,6 +12,13 @@ describe('turnsOf', () => {
     expect(rest).toEqual([]);
     expect([t!.title, t!.state, t!.result, t!.steps.length, t!.paths]).toEqual(['Shorten it', 'done', 'Done.', 2, ['a.md']]);
   });
+  it('shows the attach setup as a row only while it runs', () => {
+    const start = [e('prompt', 'Start the markdown-editor skill attached to the Trove server'), e('step', 'x', { tool: 'Bash' })];
+    expect(turnsOf(start).map((x) => x.type === 'divider' && x.link)).toEqual(['connecting']);
+    expect(turnsOf([...start, e('end', '', { from: 'agent', body: 'Attached' })])).toEqual([]); // never attached
+    const done = turnsOf([...start, e('attach', 'Claude'), e('end', '', { from: 'agent', body: 'Attached' })]);
+    expect(done.map((x) => x.type === 'divider' && [x.link, x.text])).toEqual([['connected', 'Claude connected to Trove']]);
+  });
   it('leaves the attach prompt and its setup steps out', () => {
     expect(turns(e('prompt', 'Start the markdown-editor skill attached to the Trove server'), e('step', 'x', { tool: 'Bash' }), e('end', '', { from: 'agent', body: 'Attached' }))).toEqual([]);
   });
@@ -48,7 +55,12 @@ it('shows a sign-out as its own event', () => {
   const [d] = turnsOf([e('login', 'Claude')]);
   expect(d).toMatchObject({ type: 'divider', login: true, text: 'Claude needs you to sign in' });
   const after = turnsOf([e('login', 'Claude'), e('prompt', '/login'), e('attach', 'Claude')]);
-  expect(after.map((x) => x.type === 'divider' && x.text)).toEqual(['Claude was signed out', 'Claude attached']);
+  expect(after.map((x) => x.type === 'divider' && x.text)).toEqual(['Claude was signed out', 'Claude connected to Trove']);
+});
+
+it('gives a notification-woken turn to its batch, not the notice', () => {
+  const list = turns(e('batch', 'b', { comments: 1, paths: ['docs/a.md'] }), e('prompt', '<task-notification>\n<task-id>x</task-id>'), e('step', 'docs/a.md', { tool: 'Edit' }), e('end', '', { from: 'agent', body: 'Done.' }));
+  expect(list.map((t) => [t.source, t.title, t.state])).toEqual([['comment', '1 comment on a.md', 'done']]);
 });
 
 it('firstLine takes the first sentence without markdown', () => {

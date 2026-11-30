@@ -538,15 +538,18 @@ function VersionBadge({ path, version }: { path: string; version: number }) {
   const [open, setOpen] = useState(false);
   const picked = useStore((s) => s.view?.n);
   const n = useNames();
+  const byPointer = useRef(false);
   return (
     <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) void versionsOf(path).then(setList, () => setList([])); }}>
       <PopoverTrigger asChild>
-        <button aria-label={`Version ${picked ?? version}`} className="ml-1 shrink-0 rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Badge className="cursor-pointer bg-foreground text-background">v{picked ?? version}</Badge>
+        <button aria-label={`Version ${picked ?? version}`} onPointerDown={() => { byPointer.current = true; }} onKeyDown={() => { byPointer.current = false; }}
+          className="group ml-1 shrink-0 rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <Badge className="cursor-pointer bg-foreground text-background transition-opacity group-hover:opacity-85 group-data-[state=open]:opacity-85">v{picked ?? version}</Badge>
         </button>
       </PopoverTrigger>
       {list && ( // nothing until the list is in, so no empty frame flashes
-      <PopoverContent align="start" className="max-h-80 w-72 gap-0 overflow-y-auto p-1">
+      <PopoverContent align="start" className="max-h-80 w-72 gap-0 overflow-y-auto p-1"
+        onCloseAutoFocus={(e) => { if (byPointer.current) e.preventDefault(); }}>{/* opened with the mouse: no focus ring left on the badge */}
         {!list.length && <p className="px-2 py-1.5 text-sm text-muted-foreground">No earlier versions</p>}
         {list.map((v) => (
           <button key={v.n} onClick={() => { setOpen(false); void pickVersion(v.n); }}

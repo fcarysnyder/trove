@@ -79,6 +79,13 @@ textarea.quiet:focus { outline: none; }
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent); }
 
 .flash { animation: flash 1.2s ease-out; }
+/* An Activity turn's changed blocks: the editing tint around them, no ring, fading out. The spread reaches past the text without moving it. */
+.flash-edit { border-radius: 6px; animation: flash-edit 1.8s ease-out; }
+@keyframes flash-edit {
+  0%, 45% { background: color-mix(in srgb, var(--agent) 9%, transparent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--agent) 9%, transparent); }
+  to { background: transparent; box-shadow: 0 0 0 8px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .flash-edit { animation-duration: 2.4s; } }
 @keyframes flash { from { outline: 1px solid var(--foreground); } to { outline: 1px solid transparent; } }
 .folder { overflow: hidden; text-overflow: ellipsis; direction: rtl; white-space: nowrap; }
 

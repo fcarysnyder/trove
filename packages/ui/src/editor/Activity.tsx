@@ -13,7 +13,7 @@ import { api } from '@/lib/api';
 import { load, save } from '@/lib/storage';
 import { ago, nameOf } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { reveal } from './actions';
+import { reveal, showEdits } from './actions';
 import { useElapsed } from './bits';
 import { set, useNames, useStore } from './store';
 import { firstLine, turnsOf, type Divider, type Source, type Step, type Turn } from './turns';
@@ -117,6 +117,13 @@ const BADGES = { running: 'border-primary/25 bg-primary/10 text-primary', queued
 
 function DividerRow({ d }: { d: Divider }) {
   const pty = !!window.trove?.pty;
+  const n = useNames();
+  const took = useElapsed(d.link === 'connecting' ? d.at : null);
+  if (d.link === 'connecting') return (
+    <Event id={d.id} node={<span className={cn(NODE, TONES.running)}><Spinner /></span>}>
+      <div className="flex min-h-6 items-center gap-2 text-[13px] text-foreground">{n.agent === 'the agent' ? 'Connecting to Trove' : `Connecting ${n.agent} to Trove`}<span className="text-xs text-primary tabular-nums">{took}</span></div>
+    </Event>
+  );
   if (d.login && !d.resolved) return (
     <Event id={d.id} node={<span className={cn(NODE, 'bg-dirty/15 text-dirty')}><LogIn aria-hidden /></span>}>
       <div className="flex min-h-6 items-center justify-between gap-2">
@@ -126,7 +133,7 @@ function DividerRow({ d }: { d: Divider }) {
       {pty && <Button variant="outline" size="sm" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
     </Event>
   );
-  const Icon = d.login ? LogIn : d.text.endsWith(' detached') ? Unplug : d.text.endsWith(' attached') ? Plug : Bot;
+  const Icon = d.login ? LogIn : d.link === 'disconnected' ? Unplug : d.link === 'connected' ? Plug : Bot;
   return (
     <Event id={d.id} node={<span className={cn(NODE, 'border text-muted-foreground')}><Icon aria-hidden /></span>}>
       <div className="flex min-h-6 items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -149,18 +156,26 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   const took = running ? elapsed : t.endedAt && t.endedAt !== t.at && t.source !== 'edit' ? span(t.at, t.endedAt) : '';
   const meta = [ago(t.at), took === '0s' ? '' : took, t.steps.length ? `${t.steps.length} ${t.steps.length === 1 ? 'step' : 'steps'}` : ''].filter(Boolean).join(' · ');
   const [Source, label] = SOURCES[t.source];
+  const files = useStore((x) => x.files);
+  // The file this turn changed, as the review lists it: clicking the turn shows its changes there.
+  const file = t.source === 'edit' ? undefined : t.paths.map((p) => files.find((f) => f.path === p || p.endsWith(`/${f.path}`))?.path).find(Boolean);
   return (
     <Event id={t.id} node={<span title={label} className={cn(NODE, TONES[tone])}>{running ? <Spinner /> : <Source aria-label={label} />}</span>}>
-      <button aria-expanded={more ? open : undefined} onClick={t.file ? () => void reveal(t.file!) : more ? toggle : undefined}
-        className={cn('group -mx-1.5 -mt-0.5 block w-[calc(100%+12px)] rounded-md px-1.5 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', more || t.file ? 'hover:bg-muted/50' : 'cursor-default')}>
-        <span className="flex min-h-5 min-w-0 items-center gap-1.5">
-          <span title={t.title} className="truncate text-[13px] font-medium text-foreground">{title}</span>
-          {status && <span className={cn('shrink-0 rounded-sm border px-1 text-[11px] leading-4', BADGES[tone as keyof typeof BADGES])}>{status}</span>}
-          {more && <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-aria-expanded:rotate-90 motion-reduce:transition-none" aria-hidden />}
-        </span>
-        {said && said !== title && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{said}</span>}
-        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/75 tabular-nums">{meta}</span>
-      </button>
+      <div className="relative">
+        <button onClick={file ? () => void showEdits(file) : t.file ? () => void reveal(t.file!) : more ? toggle : undefined} title={file ? `Show the changes in ${nameOf(file)}` : undefined}
+          className={cn('group -mx-1.5 -mt-0.5 block w-[calc(100%+12px)] rounded-md py-0.5 pr-7 pl-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', more || t.file || file ? 'hover:bg-muted/50' : 'cursor-default')}>
+          <span className="flex min-h-5 min-w-0 items-center gap-1.5">
+            <span title={t.title} className="truncate text-[13px] font-medium text-foreground">{title}</span>
+            {status && <span className={cn('shrink-0 rounded-sm border px-1 text-[11px] leading-4', BADGES[tone as keyof typeof BADGES])}>{status}</span>}
+          </span>
+          {said && said !== title && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{said}</span>}
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/75 tabular-nums">{meta}</span>
+        </button>
+        {more && <button aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} onClick={toggle}
+          className="group absolute top-0 -right-1.5 grid size-6 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronRight className="size-3.5 transition-transform duration-150 group-aria-expanded:rotate-90 motion-reduce:transition-none" aria-hidden />
+        </button>}
+      </div>
       {open && more && (
         <div className="mt-2">
           {t.batch && <Sent e={t.batch} />}

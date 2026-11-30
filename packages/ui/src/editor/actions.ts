@@ -111,6 +111,16 @@ export async function reveal(path: string) {
   requestAnimationFrame(() => document.querySelector('[data-tree-row][aria-current]')?.scrollIntoView({ block: 'nearest' }));
 }
 
+/** Open `path` and flash the blocks Show new marks as changed, the agent's first (an Activity turn's edits). */
+export async function showEdits(path: string) {
+  await reveal(path);
+  await new Promise((r) => setTimeout(r, 250)); // the document and its change bars render
+  const bars = [...document.querySelectorAll('#doc .chg.agent')];
+  const blocks = (bars.length ? bars : [...document.querySelectorAll('#doc .chg')]).map((b) => b.parentElement).filter(Boolean) as Element[];
+  blocks[0]?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  for (const b of blocks) { b.classList.remove('flash-edit'); void (b as HTMLElement).offsetWidth; b.classList.add('flash-edit'); }
+}
+
 /** Next or previous in the visible list, skipped files passed over; works when the open file just left the view. */
 export function step(dir: 1 | -1) {
   const s = get();

@@ -12,12 +12,14 @@ export interface Turn {
   state: 'queued' | 'running' | 'done';
   result?: string; steps: Step[]; paths: string[]; batch?: Activity;
 }
-export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean; resolved?: boolean }
+export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean; resolved?: boolean; link?: 'connecting' | 'connected' | 'disconnected' }
 export type FeedItem = Turn | Divider;
 
 /** The prompt Trove starts its agent with: setup, not a turn of work. */
 const ATTACH = /^Start the markdown-editor skill attached/;
 /** Claude Code's own commands (/login, /clear…): not a turn of work. Recorded before the hooks skipped them. */
+/** What Claude Code feeds itself as a prompt: a background task's notice, not words the user typed. */
+const NOTICE = /^<(task-notification|system-reminder|local-command|command-)/;
 const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
 /** What Add to agent pastes: `path:`, the quoted lines, then whatever the user typed. */
 const QUOTED = /^([^\n]+):\n((?:> .*(?:\n|$))+)\s*([\s\S]*)$/;
@@ -29,6 +31,13 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
   const queued: Turn[] = [];
   let open: Turn | null = null;
   let setup = false; // inside the attach prompt's turn
+  // The attach prompt's one row: Connecting while the skill sets up, then connected once it ends having attached.
+  let setting: (Divider & { who?: string }) | null = null;
+  const settled = () => {
+    if (setting?.who) Object.assign(setting, { link: 'connected', text: `${setting.who} connected to Trove` });
+    else if (setting) out.splice(out.indexOf(setting), 1); // ended without attaching (signed out, say)
+    setting = null;
+  };
   let signedOut: Divider | null = null; // the last sign-out, until the agent works or attaches again
   const make = (e: Activity, title: string, state: Turn['state'], source: Source = 'agent') => {
     const t: Turn = { type: 'turn', id: e.id, title, at: e.at, state, source, steps: [], paths: [] };
@@ -47,9 +56,13 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
   for (const e of entries) {
     if (signedOut && (e.kind === 'prompt' || e.kind === 'step' || e.kind === 'attach')) { signedOut.resolved = true; signedOut.text = signedOut.text.replace(' needs you to sign in', ' was signed out'); signedOut = null; }
     if (e.kind === 'prompt' && HOUSEKEEPING.test(e.text.trim())) continue;
+    // A background task woke the agent (the events log tail with a batch): the work belongs to that batch, not a prompt.
+    if (e.kind === 'prompt' && NOTICE.test(e.text.trim())) { if (open) { close(open, e.at); open = null; } continue; }
     if (e.kind === 'prompt') {
       if (open) close(open, e.at);
       setup = ATTACH.test(e.text);
+      settled();
+      if (setup) { setting = { type: 'divider', id: e.id, at: e.at, text: 'Connecting to Trove', link: 'connecting' }; out.push(setting); }
       const q = setup ? null : QUOTED.exec(e.text);
       open = setup ? null : q ? make(e, q[3]!.trim() || `Quote from ${base(q[1]!)}`, 'running', 'quote') : make(e, e.text, 'running', 'chat');
     } else if (e.kind === 'batch') {
@@ -67,7 +80,7 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       open.steps.push({ id: e.id, tool: e.tool ?? 'Tool', text: e.text, at: e.at, added: e.added, removed: e.removed });
       if (e.tool && EDITS.has(e.tool) && e.text) touch(open, e.text);
     } else if (e.kind === 'end') {
-      if (setup) { setup = false; continue; }
+      if (setup) { setup = false; settled(); continue; }
       if (open) { if (e.body) open.result = e.body; close(open, e.at); open = null; }
     } else if (e.kind === 'release') {
       const q = queued.findIndex((t) => t.paths.includes(e.text));
@@ -94,12 +107,17 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
     } else if (e.kind === 'detach') {
       if (open) { close(open, e.at); open = null; }
       setup = false;
-      divider(e, `${e.text} detached`);
+      settled();
+      divider(e, `${e.text} disconnected`);
+      (out.at(-1) as Divider).link = 'disconnected';
     } else if (e.kind === 'login') {
       signedOut = { type: 'divider', id: e.id, at: e.at, text: `${e.text.charAt(0).toUpperCase()}${e.text.slice(1)} needs you to sign in`, login: true };
       out.push(signedOut);
     }
-    else if (e.kind === 'attach') divider(e, `${e.text} attached`);
+    else if (e.kind === 'attach') {
+      if (setting) setting.who = e.text; // the setup row says so when it ends
+      else { divider(e, `${e.text} connected to Trove`); (out.at(-1) as Divider).link = 'connected'; }
+    }
     else if (e.kind === 'event') divider(e, /^pr \w+:/.test(e.text) ? 'Asked for a pull request' : e.text);
   }
   return out;
