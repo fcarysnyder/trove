@@ -1,5 +1,5 @@
 import type { FileRow } from '@trove/core/types';
-import { ChevronRight, FileCode, FilePen, FileText, ListFilter, Lock, PanelLeftClose, Search, Sparkles, X } from 'lucide-react';
+import { ChevronRight, FileCode, FilePen, FileText, ListFilter, Lock, PanelLeftClose, Search, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -181,11 +181,12 @@ const FileIcon = ({ file }: { file: FileRow }) => {
 
 /** What still means something in a folder: the agent working on it (locked), its update since your last send, your edit. */
 function Marks({ file, names }: { file: FileRow; names: Names }) {
-  const marks = ([[file.state === 'working', Lock, 'working', ''], [file.updated, Sparkles, 'updated', 'text-agent'], [file.edited, FilePen, 'edited', '']] as const)
-    .filter(([on]) => on);
-  return marks.map(([, I, s, tone]) => {
+  const marks = ([[file.state === 'working', Lock, 'working'], [file.updated, null, 'updated'], [file.edited, FilePen, 'edited']] as const).filter(([on]) => on);
+  return marks.map(([, I, s]) => {
     const label = stateInfo(s, names).label;
-    return <I key={s} role="img" aria-label={label} className={cn('size-3.5 shrink-0 text-muted-foreground', tone)}><title>{label}</title></I>;
+    // The agent's update is a dot in the agent's colour, in the icons' 14px slot.
+    return I ? <I key={s} role="img" aria-label={label} className="size-3.5 shrink-0 text-muted-foreground"><title>{label}</title></I>
+      : <span key={s} role="img" aria-label={label} title={label} className="mx-[3px] size-2 shrink-0 rounded-full bg-agent" />;
   });
 }
 

@@ -58,6 +58,7 @@ export function PathLabel({ path, className, nameClass }: { path: string; classN
 export const nothingText = (source: SourceInfo | null) =>
   source?.scope === 'branch' ? `No changes since ${source.base ?? 'the base'}` : 'No uncommitted changes';
 
-/** The desktop's title bar on the Mac: an empty strip the window drags by, with the traffic lights in it. */
-export const TitleStrip = () =>
-  window.trove && /Mac/.test(navigator.userAgent) ? <div aria-hidden className="h-8 shrink-0 border-b [-webkit-app-region:drag]" /> : null;
+/** The desktop's title bar on the Mac: the strip the window drags by, with the traffic lights in it and `title` centred. */
+export const TitleStrip = ({ title }: { title?: string }) =>
+  window.trove && /Mac/.test(navigator.userAgent)
+    ? <div aria-hidden className="flex h-8 shrink-0 items-center justify-center border-b text-[13px] font-medium text-muted-foreground select-none [-webkit-app-region:drag]">{title}</div> : null;

@@ -3,10 +3,10 @@
 // other folder as a folder), File (its folder, the file selected) and Clone. A window opens directly; the
 // agent a recent remembers starts with it. In a plain browser there is no bridge, so it says how to run
 // the server instead.
-import type { GitProbe, Recent, UpdateState } from '@trove/core/types';
+import type { GitProbe, Recent, Theme, UpdateState } from '@trove/core/types';
 import { recentName } from '@trove/core/types';
 import { ArrowLeft, ChevronRight, FileCode, FileText, Folder, FolderOpen, GitBranch, Pin, X } from 'lucide-react';
-import { Fragment, lazy, Suspense, useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -39,8 +39,18 @@ let introSeen = !INTRO; // Back from Open returns to a settled Home
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fail = (e: unknown) => void toast(errText(e));
 
+const asTheme = (t: unknown): Theme => (t === 'light' || t === 'dark' ? t : 'system');
+
 export function Start() {
-  useEffect(() => applyTheme('system'), []); // Home has no settings of its own: it follows the system, as the Dock icon does
+  // Home has no settings of its own: it takes the theme last used in an editor window (the desktop remembers it and
+  // passes it in the address, so the first paint is right), else the system's. It checks again whenever it comes forward.
+  const [theme, setTheme] = useState<Theme>(() => asTheme(new URLSearchParams(location.search).get('theme')));
+  useEffect(() => {
+    const load = () => void window.trove?.theme?.().then((t) => setTheme(asTheme(t)), () => {});
+    addEventListener('focus', load);
+    return () => removeEventListener('focus', load);
+  }, []);
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   useEffect(() => { document.title = 'Trove'; }, []);
   return (
     <TooltipProvider delayDuration={300}>

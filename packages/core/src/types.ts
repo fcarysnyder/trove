@@ -372,6 +372,9 @@ export interface TroveBridge {
   /** The permission mode agents start with (app setting, default bypass), and setting it for the next start. */
   mode(): Promise<AgentMode>;
   setMode(m: AgentMode): Promise<void>;
+  /** Home's theme: the one last used in an editor window (each source keeps its own), which reports it with `setTheme`. */
+  theme(): Promise<Theme>;
+  setTheme(t: Theme): void;
   /** The update the app has found, and `onUpdate` for each change. */
   update(): Promise<UpdateState>;
   onUpdate(cb: (s: UpdateState) => void): void;

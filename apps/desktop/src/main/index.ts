@@ -389,11 +389,16 @@ const cloneDir = () => (isDir(join(homedir(), 'code')) ? join(homedir(), 'code')
 
 // The app's own settings (userData/settings.json), for what is not per repository.
 const appSettingsFile = () => join(app.getPath('userData'), 'settings.json');
-const readAppSettings = (): { worktreeDir?: unknown; terminal?: unknown; agentMode?: unknown } => { try { return JSON.parse(readFileSync(appSettingsFile(), 'utf8')) ?? {}; } catch { return {}; } };
-function writeAppSettings(patch: { worktreeDir?: string; terminal?: TerminalApp; agentMode?: AgentMode }): void {
+const readAppSettings = (): { worktreeDir?: unknown; terminal?: unknown; agentMode?: unknown; theme?: unknown } => { try { return JSON.parse(readFileSync(appSettingsFile(), 'utf8')) ?? {}; } catch { return {}; } };
+function writeAppSettings(patch: { worktreeDir?: string; terminal?: TerminalApp; agentMode?: AgentMode; theme?: HomeTheme }): void {
   mkdirSync(app.getPath('userData'), { recursive: true });
   writeFileSync(appSettingsFile(), JSON.stringify({ ...readAppSettings(), ...patch }, null, 2));
 }
+
+/** Home has no source, so no theme setting of its own: it takes the one last used in an editor window, else the system's. */
+type HomeTheme = 'system' | 'light' | 'dark';
+const homeTheme = (): HomeTheme => { const t = readAppSettings().theme; return t === 'light' || t === 'dark' ? t : 'system'; };
+const homeDark = () => (homeTheme() === 'system' ? nativeTheme.shouldUseDarkColors : homeTheme() === 'dark');
 
 /** Where new worktrees go: the folder picked with the dialog's cog, else one folder for all of them, out of the user's code. */
 /** The permission mode agents start with: the app setting, else bypass. */
@@ -498,7 +503,7 @@ function guard(win: BrowserWindow, allowed: (target: URL) => boolean): void {
 }
 
 function openStart(): void {
-  const load = (win: BrowserWindow) => win.loadFile(startHtml);
+  const load = (win: BrowserWindow) => win.loadFile(startHtml, { query: { theme: homeTheme() } }); // so its first paint is already themed
   if (startWin) {
     startWin.show();
     startWin.focus();
@@ -512,7 +517,7 @@ function openStart(): void {
     maximizable: false,
     fullscreenable: false,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#ffffff',
+    backgroundColor: homeDark() ? '#111111' : '#ffffff',
     title: 'Trove',
     ...frame,
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -632,6 +637,8 @@ ipcMain.handle('trove:setTerminal', (_e, t: unknown) => {
   buildMenu();
 });
 ipcMain.handle('trove:mode', () => agentMode());
+ipcMain.handle('trove:theme', () => homeTheme());
+ipcMain.on('trove:setTheme', (_e, t: unknown) => { if ((t === 'system' || t === 'light' || t === 'dark') && t !== homeTheme()) writeAppSettings({ theme: t }); });
 ipcMain.handle('trove:setMode', (_e, m: unknown) => {
   if (!AGENT_MODES.includes(m as AgentMode)) throw new Error(`${String(m)} is not a permission mode`);
   writeAppSettings({ agentMode: m as AgentMode });

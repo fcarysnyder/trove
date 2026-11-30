@@ -454,7 +454,7 @@ function SendButton({ handoff }: { handoff: () => Promise<void> }) {
   };
   return (
     <ButtonGroup className="ml-auto min-w-0 shrink-0">
-      <Button variant="tier2" size="default" className="min-w-0 truncate" disabled={!comments || offline} onClick={(e) => { if (e.detail <= 1) void handoff(); }}>
+      <Button variant="tier2" size="default" className="min-w-0 truncate border-black/25" disabled={!comments || offline} onClick={(e) => { if (e.detail <= 1) void handoff(); }}>
         <span className="truncate">{comments ? `Send all (${plural(comments, 'comment')}, ${plural(withComments, 'file')})` : 'Send all'}</span>
       </Button>
       <DropdownMenu onOpenChange={(o) => { if (o) void loadAll().catch(() => {}); }}>
