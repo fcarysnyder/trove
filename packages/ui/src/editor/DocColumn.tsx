@@ -412,7 +412,7 @@ function DocFooter() {
   const folder = useFolder();
   useStore((s) => s.files);
   const f = entry();
-  if (!current || !f) return folder ? null : <div className="min-h-12 shrink-0 border-t" />;
+  if (!current || !f) return <div className="min-h-12 shrink-0 border-t" />;
   const s = status(f, n);
   // The second click of a double-click lands on the next file's buttons; ignore it.
   const act = (fn: () => unknown) => (e: ReactMouseEvent) => { if (e.detail <= 1) void fn(); };
@@ -462,7 +462,7 @@ function DocFooter() {
         </div>
       );
     }
-    if (f.state !== 'working' && !f.edited) return null;
+    if (f.state !== 'working' && !f.edited) return <div className="min-h-12 shrink-0 border-t" />; // the bar stays, so the line runs across
     const info = stateInfo(f.state === 'working' ? 'working' : 'edited', n);
     return (
       <div className={row}>

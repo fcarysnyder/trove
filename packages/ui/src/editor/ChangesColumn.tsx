@@ -145,7 +145,7 @@ export function ChangesColumn() {
           <div className="flex h-9 shrink-0 items-center gap-1 border-b pr-2 pl-4">
             <Tabs.List aria-label="Agent" className="flex h-full gap-4">
               <Tabs.Trigger value="history" className={TAB}>Activity{!!unread && <Count n={unread} className="bg-agent text-black" />}</Tabs.Trigger>
-              <Tabs.Trigger value="changes" className={TAB}>Changes<Count n={shown} /></Tabs.Trigger>
+              <Tabs.Trigger value="changes" className={TAB}>Drafts<Count n={shown} /></Tabs.Trigger>
             </Tabs.List>
             {tab === 'history' && <ClearActivity />}
           </div>

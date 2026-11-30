@@ -45,10 +45,10 @@ repository: pass `--port 0` for a free one. Everything else below is unchanged.
 3. Give the user the URL. Chrome or Edge; Safari is unsupported. On the page, j/k (or the arrow
    keys) step through every file in the tree, accepted ones included; `Pending only` (under the
    tree) hides accepted files, and the top bar's pill shows every file by state (hover or focus
-   it for the counts). `[` and `]` hide or show the Files and Changes columns, as do the panel
+   it for the counts). `[` and `]` hide or show the Files and Agent columns, as do the panel
    buttons in their headers; the browser remembers both, and their widths: drag a column edge,
-   or focus it and use the arrow keys; double-click resets it. The Changes column switches
-   between `This file` and `All files` (every comment Send would post, grouped by file).
+   or focus it and use the arrow keys; double-click resets it. The Agent column's Drafts tab
+   switches between `This file` and `All files` (every comment Send would post, grouped by file).
    `Show new` (N), on by default, marks what changed since the staged copy (or since HEAD once
    accepted): a green gutter bar beside each changed line, its new words tinted, a red one where a
    block was removed. On a file you updated, what you changed since the comments were sent shows

@@ -1,6 +1,6 @@
 import { countStates } from '@trove/core/anchor';
 import { attachCommand, type AgentTool } from '@trove/core/types';
-import { ChevronLeft, ChevronRight, Copy, House, Settings, Unplug, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleCheck, Copy, House, Settings, Unplug, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -188,7 +188,7 @@ function Connect() {
       <PopoverTrigger asChild>
         {agent?.connected ? (
           <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">
-            <span className="size-2 rounded-full bg-agent" aria-hidden />{n.Agent}
+            <CircleCheck className="size-3.5 text-good" aria-hidden />{n.Agent} connected
           </Button>
         ) : (
           <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">
