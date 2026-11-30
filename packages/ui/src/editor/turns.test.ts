@@ -47,6 +47,8 @@ it('names each row by what started it', () => {
 it('shows a sign-out as its own event', () => {
   const [d] = turnsOf([e('login', 'Claude')]);
   expect(d).toMatchObject({ type: 'divider', login: true, text: 'Claude needs you to sign in' });
+  const after = turnsOf([e('login', 'Claude'), e('prompt', '/login'), e('attach', 'Claude')]);
+  expect(after.map((x) => x.type === 'divider' && x.text)).toEqual(['Claude was signed out', 'Claude attached']);
 });
 
 it('firstLine takes the first sentence without markdown', () => {

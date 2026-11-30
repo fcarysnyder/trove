@@ -93,6 +93,9 @@ function stepOf(/** @type {any} */ input) {
   return { event: 'step', tool, text, ...diff };
 }
 
+/** Claude Code's own commands, which are not a turn of work: no row in Activity. */
+const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
+
 // A Claude Code Notification's type -> what the page shows; other types are not signals.
 const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', idle_prompt: 'idle' };
 
@@ -117,7 +120,7 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   if (!port) return;
   if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
   if (what === 'prompt') {
-    if (typeof input.prompt === 'string' && input.prompt.trim()) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
+    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
     await call(port, 'POST', '/api/signal', { kind: 'working' });
     return;
   }
@@ -144,9 +147,10 @@ async function main() {
     },
   });
   if (command === 'signal') return signal(positionals[0], values).catch(() => {});
-  // serve binds 4824 by default; the other commands go to --port, else the server on --root's repository.
+  // serve binds 4824 by default; the other commands go to --port, else the desktop window's server that started this
+  // agent (TROVE_PORT: right even when it serves a folder inside the repository --root names), else --root's.
   const finds = ['attach', 'detach', 'info', 'done', 'say', 'ask', 'reply'].includes(command);
-  const port = values.port ? Number(values.port) : finds ? (await running(values.root))?.port : 4824;
+  const port = values.port ? Number(values.port) : finds ? Number(process.env.TROVE_PORT) || (await running(values.root))?.port : 4824;
   if (port === undefined) {
     console.log(`nothing is serving ${resolve(values.root)}: start one with trove serve, or pass --port`);
     process.exitCode = 1;

@@ -12,11 +12,13 @@ export interface Turn {
   state: 'queued' | 'running' | 'done';
   result?: string; steps: Step[]; paths: string[]; batch?: Activity;
 }
-export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean }
+export interface Divider { type: 'divider'; id: string; at: string; text: string; login?: boolean; resolved?: boolean }
 export type FeedItem = Turn | Divider;
 
 /** The prompt Trove starts its agent with: setup, not a turn of work. */
 const ATTACH = /^Start the markdown-editor skill attached/;
+/** Claude Code's own commands (/login, /clear…): not a turn of work. Recorded before the hooks skipped them. */
+const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
 /** What Add to agent pastes: `path:`, the quoted lines, then whatever the user typed. */
 const QUOTED = /^([^\n]+):\n((?:> .*(?:\n|$))+)\s*([\s\S]*)$/;
 const base = (p: string) => p.split('/').at(-1) ?? p;
@@ -27,6 +29,7 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
   const queued: Turn[] = [];
   let open: Turn | null = null;
   let setup = false; // inside the attach prompt's turn
+  let signedOut: Divider | null = null; // the last sign-out, until the agent works or attaches again
   const make = (e: Activity, title: string, state: Turn['state'], source: Source = 'agent') => {
     const t: Turn = { type: 'turn', id: e.id, title, at: e.at, state, source, steps: [], paths: [] };
     out.push(t);
@@ -37,10 +40,13 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
   const turns = () => out.filter((x): x is Turn => x.type === 'turn');
   const divider = (e: Activity, text: string) => {
     const d: Divider = { type: 'divider', id: e.id, at: e.at, text };
-    if (out.at(-1)?.type === 'divider') out[out.length - 1] = d; else out.push(d);
+    const last = out.at(-1);
+    if (last?.type === 'divider' && !last.login) out[out.length - 1] = d; else out.push(d); // repeated attach lines fold; a sign-out stays
   };
 
   for (const e of entries) {
+    if (signedOut && (e.kind === 'prompt' || e.kind === 'step' || e.kind === 'attach')) { signedOut.resolved = true; signedOut.text = signedOut.text.replace(' needs you to sign in', ' was signed out'); signedOut = null; }
+    if (e.kind === 'prompt' && HOUSEKEEPING.test(e.text.trim())) continue;
     if (e.kind === 'prompt') {
       if (open) close(open, e.at);
       setup = ATTACH.test(e.text);
@@ -89,7 +95,10 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       if (open) { close(open, e.at); open = null; }
       setup = false;
       divider(e, `${e.text} detached`);
-    } else if (e.kind === 'login') out.push({ type: 'divider', id: e.id, at: e.at, text: `${e.text.charAt(0).toUpperCase()}${e.text.slice(1)} needs you to sign in`, login: true });
+    } else if (e.kind === 'login') {
+      signedOut = { type: 'divider', id: e.id, at: e.at, text: `${e.text.charAt(0).toUpperCase()}${e.text.slice(1)} needs you to sign in`, login: true };
+      out.push(signedOut);
+    }
     else if (e.kind === 'attach') divider(e, `${e.text} attached`);
     else if (e.kind === 'event') divider(e, /^pr \w+:/.test(e.text) ? 'Asked for a pull request' : e.text);
   }

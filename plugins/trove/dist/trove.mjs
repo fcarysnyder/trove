@@ -3689,6 +3689,7 @@ function stepOf(input) {
   const diff = edits ? { added: edits.reduce((n, e) => n + lines(e.new_string), 0), removed: edits.reduce((n, e) => n + lines(e.old_string), 0) } : tool === "Write" ? { added: lines(i.content) } : {};
   return { event: "step", tool, text, ...diff };
 }
+var HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme)\b/;
 var NOTIFIED = { permission_prompt: "permission", elicitation_dialog: "question", idle_prompt: "idle" };
 async function signal(kind, values) {
   let input = {};
@@ -3713,7 +3714,7 @@ async function signal(kind, values) {
     return;
   }
   if (what === "prompt") {
-    if (typeof input.prompt === "string" && input.prompt.trim()) await call(port, "POST", "/api/turn", { event: "prompt", text: input.prompt });
+    if (typeof input.prompt === "string" && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, "POST", "/api/turn", { event: "prompt", text: input.prompt });
     await call(port, "POST", "/api/signal", { kind: "working" });
     return;
   }
@@ -3751,7 +3752,7 @@ async function main() {
   if (command === "signal") return signal(positionals[0], values).catch(() => {
   });
   const finds = ["attach", "detach", "info", "done", "say", "ask", "reply"].includes(command);
-  const port = values.port ? Number(values.port) : finds ? (await running(values.root))?.port : 4824;
+  const port = values.port ? Number(values.port) : finds ? Number(process.env.TROVE_PORT) || (await running(values.root))?.port : 4824;
   if (port === void 0) {
     console.log(`nothing is serving ${resolve2(values.root)}: start one with trove serve, or pass --port`);
     process.exitCode = 1;

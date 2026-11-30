@@ -1,8 +1,7 @@
 import type { AgentTool, Anchor, BlockEdit, CommentKind, Draft, FileRow } from '@trove/core/types';
 import { ChevronDown, CircleAlert, MessageCircleQuestion, MessageSquare, Minus, PanelRightClose, Pencil, Square, SquareTerminal, Trash, Undo2 } from 'lucide-react';
 import { Tabs } from 'radix-ui';
-import { createPortal } from 'react-dom';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
@@ -78,12 +77,12 @@ export function ChangesColumn() {
 
   const [tab, setTab] = useState(() => load('agent-tab', 'history'));
   const session = useSession();
-  const column = useRef<HTMLElement>(null);
+  const split = useRef<HTMLDivElement>(null);
   // Send all's handoff: the staged rows stack into one, then the new turn lands in Activity.
   const handoff = async () => {
     const before = turnsOf(get().activity).filter((x) => x.type === 'turn').at(-1)?.id ?? '';
     const had = sendable()[0];
-    const rows = tab === 'changes' && !matchMedia('(prefers-reduced-motion: reduce)').matches ? [...(column.current?.querySelectorAll<HTMLElement>('[data-stack]') ?? [])] : [];
+    const rows = tab === 'changes' && !matchMedia('(prefers-reduced-motion: reduce)').matches ? [...(split.current?.querySelectorAll<HTMLElement>('[data-stack]') ?? [])] : [];
     const top = rows[0]?.getBoundingClientRect().top ?? 0;
     // Each row becomes a solid card for the move, the first on top, so the stack reads as paper, not overlapping text.
     const card = { background: 'var(--card)', borderRadius: '8px', boxShadow: '0 0 0 1px var(--border)' };
@@ -121,7 +120,7 @@ export function ChangesColumn() {
   }
 
   return (
-    <section ref={column} aria-label="Agent" className="flex h-full min-w-0 flex-col">
+    <section aria-label="Agent" className="flex h-full min-w-0 flex-col">
       <div className="flex min-h-11 shrink-0 items-center gap-2 border-b pr-2 pl-4">
         <span className="font-semibold text-foreground">Agent</span>
         <Notice />
@@ -140,19 +139,21 @@ export function ChangesColumn() {
         </DropdownMenu>}
         <IconButton side="bottom" label="Hide agent" tip="Hide agent (])" className={cn(tab !== 'changes' && 'ml-auto')} onClick={() => togglePanel('changes', true)}><PanelRightClose /></IconButton>
       </div>
-      {/* What each agent turn did, and the comments and edits staged for the next one. */}
-      <Tabs.Root value={tab} onValueChange={(t) => { setTab(t); save('agent-tab', t); }} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b pr-2 pl-4">
-          <Tabs.List aria-label="Agent" className="flex h-full gap-4">
-            <Tabs.Trigger value="history" className={TAB}>Activity{!!unread && <Count n={unread} className="bg-agent text-black" />}</Tabs.Trigger>
-            <Tabs.Trigger value="changes" className={TAB}>Changes<Count n={shown} /></Tabs.Trigger>
-          </Tabs.List>
-          {tab === 'history' && <ClearActivity />}
-        </div>
-        <Tabs.Content value="changes" className="min-h-0 flex-1"><ScrollArea className="h-full">{body}</ScrollArea></Tabs.Content>
-        <Tabs.Content value="history" className="min-h-0 flex-1"><ActivityFeed /></Tabs.Content>
-      </Tabs.Root>
-      {session && <AgentTerminal session={session} column={column} />}
+      {/* What each agent turn did and what is staged for the next, over the agent's terminal (⌘J). */}
+      <div ref={split} className="flex min-h-0 flex-1 flex-col">
+        <Tabs.Root value={tab} onValueChange={(t) => { setTab(t); save('agent-tab', t); }} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-9 shrink-0 items-center gap-1 border-b pr-2 pl-4">
+            <Tabs.List aria-label="Agent" className="flex h-full gap-4">
+              <Tabs.Trigger value="history" className={TAB}>Activity{!!unread && <Count n={unread} className="bg-agent text-black" />}</Tabs.Trigger>
+              <Tabs.Trigger value="changes" className={TAB}>Changes<Count n={shown} /></Tabs.Trigger>
+            </Tabs.List>
+            {tab === 'history' && <ClearActivity />}
+          </div>
+          <Tabs.Content value="changes" className="min-h-0 flex-1"><ScrollArea className="h-full">{body}</ScrollArea></Tabs.Content>
+          <Tabs.Content value="history" className="min-h-0 flex-1"><ActivityFeed /></Tabs.Content>
+        </Tabs.Root>
+        {session && <AgentTerminal session={session} split={split} />}
+      </div>
       <div className="flex min-h-12 shrink-0 items-center gap-2 border-t pr-4 pl-2.5">
         <AgentStatus session={session} />
         <SendButton handoff={handoff} />
@@ -214,7 +215,7 @@ function AgentStatus({ session }: { session: Session | null }) {
   };
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-      {/* Toggles the floating terminal. What the agent is doing is in its title. */}
+      {/* Shows and hides the terminal below Activity. What the agent is doing is in its title. */}
       <button type="button" disabled={!session} onClick={() => set({ drawer: !drawer })} aria-pressed={session ? drawer : undefined}
         title={`${name} ${state}${outside ? ` in ${outside}` : ''}`}
         className={cn('flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:hover:bg-muted aria-pressed:bg-muted', needs && 'text-ring')}>
@@ -237,38 +238,20 @@ function AgentStatus({ session }: { session: Session | null }) {
   );
 }
 
-const MIN = { w: 420, h: 280 };
 
-/**
- * The agent's terminal (desktop): the one place to talk to it, a floating panel just left of the Agent column, with its
- * own size (drag its top or left edge). Hiding it keeps the session and its screen. A permission prompt or question
- * opens it; answering one there hides it again when it opened for that.
- */
-function AgentTerminal({ session, column }: { session: Session; column: React.RefObject<HTMLElement | null> }) {
+/** The agent's terminal, the lower part of the Agent column: shown and hidden with ⌘J, its top edge dragged to resize. */
+function AgentTerminal({ session, split }: { session: Session; split: React.RefObject<HTMLDivElement | null> }) {
   const open = useStore((s) => s.drawer);
   const needs = useNeedsYou();
   const info = useStore((s) => s.source?.agentInfo);
   const { name, state, running, connected, detail } = useAgentState(session);
   const took = useElapsed(state === 'working' ? info?.since : null);
   const [mode, change] = useMode();
-  const [size, setSize] = useState(() => load('terminal-size', { w: 640, h: 420 }));
-  const [room, setRoom] = useState({ right: 8, bottom: 8, w: 640, h: 420 });
+  const [share, setShare] = useState(() => load('terminal-share', 0.5)); // of the column's height
+  const [dragging, setDragging] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const auto = useRef(false); // opened for a prompt: it hides once answered
   const answered = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const el = column.current;
-    if (!el) return;
-    const place = () => {
-      const r = el.getBoundingClientRect(), edge = r.width ? r.left : window.innerWidth;
-      setRoom({ right: window.innerWidth - edge + 8, bottom: window.innerHeight - r.bottom + 8, w: Math.max(MIN.w, edge - 16), h: Math.max(MIN.h, r.height - 16) });
-    };
-    place();
-    const ro = new ResizeObserver(place);
-    ro.observe(el);
-    window.addEventListener('resize', place);
-    return () => { ro.disconnect(); window.removeEventListener('resize', place); };
-  }, [column]);
   useEffect(() => {
     if (!needs || !session.running || get().drawer) return;
     auto.current = true;
@@ -285,29 +268,25 @@ function AgentTerminal({ session, column }: { session: Session; column: React.Re
     void api('signal', { kind: 'working' }).catch(() => {});
     if (auto.current) { auto.current = false; set({ drawer: false }); }
   };
-  const drag = (x: boolean, y: boolean) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !split.current) return;
     e.preventDefault();
-    const from = { x: e.clientX, y: e.clientY, w: Math.min(size.w, room.w), h: Math.min(size.h, room.h) };
-    let next = { w: from.w, h: from.h };
+    const box = split.current.getBoundingClientRect();
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => {
-      next = { w: x ? Math.min(room.w, Math.max(MIN.w, from.w + from.x - m.clientX)) : from.w, h: y ? Math.min(room.h, Math.max(MIN.h, from.h + from.y - m.clientY)) : from.h };
-      setSize(next);
-    };
-    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); save('terminal-size', next); };
+    setDragging(true);
+    let next = share;
+    const move = (m: PointerEvent) => { next = Math.min(0.85, Math.max(0.2, (box.bottom - m.clientY) / box.height)); setShare(next); };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setDragging(false); save('terminal-share', next); };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   };
   const hide = () => { auto.current = false; set({ drawer: false }); };
   const restart = () => void window.trove!.pty.start(session.tool, 100, 30).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e)));
-  return createPortal(
-    <div ref={panel} role="dialog" aria-label={`${name} terminal`} aria-hidden={!open} inert={!open}
-      style={{ right: room.right, bottom: room.bottom, width: Math.min(size.w, room.w), height: Math.min(size.h, room.h) }}
-      className={cn('fixed z-40 flex flex-col overflow-hidden rounded-lg border bg-terminal shadow-2xl transition-[opacity,translate,scale,visibility] duration-150 ease-out motion-reduce:transition-none', !open && 'invisible translate-y-2 scale-[.985] opacity-0')}>
-      <div onPointerDown={drag(false, true)} className="absolute inset-x-2 top-0 z-10 h-1.5 cursor-ns-resize" />
-      <div onPointerDown={drag(true, false)} className="absolute inset-y-2 left-0 z-10 w-1.5 cursor-ew-resize" />
-      <div onPointerDown={drag(true, true)} className="absolute top-0 left-0 z-20 size-3 cursor-nwse-resize" />
+  return (
+    <div ref={panel} role="region" aria-label={`${name} terminal`} aria-hidden={!open} inert={!open}
+      style={{ height: open ? `${share * 100}%` : 0 }}
+      className={cn('relative flex shrink-0 flex-col overflow-hidden bg-terminal', open && 'border-t', !dragging && 'transition-[height] duration-200 ease-out motion-reduce:transition-none')}>
+      <div onPointerDown={drag} className="absolute inset-x-0 -top-px z-10 h-1.5 cursor-ns-resize hover:bg-ring/40" />
       <div className={cn('flex h-10 shrink-0 items-center gap-1.5 border-b pr-1.5 pl-3 text-xs', needs && 'bg-ring/10')}>
         <Dot needs={needs} live={connected || running} starting={!connected && running} />
         <span className={cn('min-w-0 truncate', needs ? 'font-semibold text-ring' : 'text-foreground')}>{name} <span className={needs ? '' : 'text-muted-foreground'}>{state}</span></span>
@@ -324,8 +303,7 @@ function AgentTerminal({ session, column }: { session: Session; column: React.Re
       <div className="min-h-0 flex-1">
         <Suspense fallback={null}><Terminal header={null} onInput={typed} /></Suspense>
       </div>
-    </div>,
-    document.body,
+    </div>
   );
 }
 

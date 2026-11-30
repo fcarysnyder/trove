@@ -82,6 +82,9 @@ textarea.quiet:focus { outline: none; }
 @keyframes flash { from { outline: 1px solid var(--foreground); } to { outline: 1px solid transparent; } }
 .folder { overflow: hidden; text-overflow: ellipsis; direction: rtl; white-space: nowrap; }
 
+/* Each column scrolls its own content; the panel library's wrapper would otherwise add a scrollbar under the footers. */
+[data-panel] > div { overflow: hidden !important; }
+
 /* Side columns ease open and shut, except while dragging, on load, or with reduced motion. */
 [data-slot='resizable-panel-group'].animate:not(:has([data-separator='active'])) > [data-panel] { transition: flex-grow 220ms var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {

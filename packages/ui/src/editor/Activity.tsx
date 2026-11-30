@@ -117,7 +117,7 @@ const BADGES = { running: 'border-primary/25 bg-primary/10 text-primary', queued
 
 function DividerRow({ d }: { d: Divider }) {
   const pty = !!window.trove?.pty;
-  if (d.login) return (
+  if (d.login && !d.resolved) return (
     <Event id={d.id} node={<span className={cn(NODE, 'bg-dirty/15 text-dirty')}><LogIn aria-hidden /></span>}>
       <div className="flex min-h-6 items-center justify-between gap-2">
         <span className="truncate text-[13px] font-medium text-foreground">{d.text}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(d.at)}</span>
@@ -126,7 +126,7 @@ function DividerRow({ d }: { d: Divider }) {
       {pty && <Button variant="outline" size="sm" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
     </Event>
   );
-  const Icon = d.text.endsWith(' detached') ? Unplug : d.text.endsWith(' attached') ? Plug : Bot;
+  const Icon = d.login ? LogIn : d.text.endsWith(' detached') ? Unplug : d.text.endsWith(' attached') ? Plug : Bot;
   return (
     <Event id={d.id} node={<span className={cn(NODE, 'border text-muted-foreground')}><Icon aria-hidden /></span>}>
       <div className="flex min-h-6 items-center justify-between gap-2 text-xs text-muted-foreground">
