@@ -3,9 +3,9 @@
 // other folder as a folder), File (its folder, the file selected) and Clone. A window opens directly; the
 // agent a recent remembers starts with it. In a plain browser there is no bridge, so it says how to run
 // the server instead.
-import type { GitProbe, Recent, Theme, UpdateState } from '@trove/core/types';
-import { recentName } from '@trove/core/types';
-import { ArrowLeft, ChevronRight, FileCode, FileText, Folder, FolderOpen, GitBranch, Pin, X } from 'lucide-react';
+import type { AgentMode, GitProbe, Recent, TerminalApp, Theme, UpdateState } from '@trove/core/types';
+import { AGENT_MODES, recentName } from '@trove/core/types';
+import { ArrowLeft, ChevronRight, FileCode, FileText, Folder, FolderOpen, GitBranch, Pin, Settings, X } from 'lucide-react';
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Kbd } from '@/components/ui/kbd';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { load, save } from '@/lib/storage';
@@ -51,10 +52,12 @@ export function Start() {
     return () => removeEventListener('focus', load);
   }, []);
   useLayoutEffect(() => applyTheme(theme), [theme]);
+  const pickTheme = (t: Theme) => { setTheme(t); window.trove?.setTheme?.(t); };
   useEffect(() => { document.title = 'Trove'; }, []);
   return (
     <TooltipProvider delayDuration={300}>
       <div className="fixed inset-x-0 top-0 z-10 [&>div]:border-b-0"><TitleStrip /></div>
+      {window.trove && <HomeSettings theme={theme} pickTheme={pickTheme} />}
       {/* A fixed-size window: the page never scrolls (the table's rows do) and the mark's glow is clipped to it. */}
       <div className="h-dvh overflow-clip">
         <main className="mx-auto flex h-full w-full max-w-2xl flex-col gap-8 px-6 pt-20 pb-6">
@@ -63,6 +66,57 @@ export function Start() {
       </div>
       <Toaster position="bottom-right" />
     </TooltipProvider>
+  );
+}
+
+const MODES: Record<AgentMode, string> = { bypass: 'Bypass', auto: 'Auto', ask: 'Ask' };
+const pick = 'w-[160px]';
+
+/** The app's own settings, in the corner across from the traffic lights: each applies as it is picked. */
+function HomeSettings({ theme, pickTheme }: { theme: Theme; pickTheme: (t: Theme) => void }) {
+  const bridge = window.trove!;
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<AgentMode | null>(null);
+  const [terms, setTerms] = useState<{ installed: TerminalApp[]; current: TerminalApp } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    void bridge.mode().then(setMode, () => {});
+    void bridge.terminals().then(setTerms, () => {});
+  }, [open]);
+  const row = (label: string, id: string, control: ReactNode) => (
+    <li className="flex min-h-14 items-center justify-between gap-6">
+      <label htmlFor={id} className="text-sm font-semibold text-foreground">{label}</label>{control}
+    </li>
+  );
+  return (
+    <>
+      <IconButton label="Settings" side="left" className="fixed top-0.5 right-2 z-20 [-webkit-app-region:no-drag]" onClick={() => setOpen(true)}><Settings /></IconButton>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent aria-describedby={undefined} className="gap-2 sm:max-w-md">
+          <DialogHeader><DialogTitle>Settings</DialogTitle></DialogHeader>
+          <ul className="flex flex-col divide-y">
+            {row('Theme', 'home-theme', (
+              <Select value={theme} onValueChange={(v) => pickTheme(v as Theme)}>
+                <SelectTrigger id="home-theme" size="default" className={pick}><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="system">System</SelectItem><SelectItem value="light">Light</SelectItem><SelectItem value="dark">Dark</SelectItem></SelectContent>
+              </Select>
+            ))}
+            {mode && row('Permission mode', 'home-mode', (
+              <Select value={mode} onValueChange={(v) => void bridge.setMode(v as AgentMode).then(() => setMode(v as AgentMode), fail)}>
+                <SelectTrigger id="home-mode" size="default" className={pick}><SelectValue /></SelectTrigger>
+                <SelectContent>{AGENT_MODES.map((m) => <SelectItem key={m} value={m}>{MODES[m]}</SelectItem>)}</SelectContent>
+              </Select>
+            ))}
+            {terms && row('Terminal', 'home-terminal', (
+              <Select value={terms.current} onValueChange={(v) => void bridge.setTerminal(v as TerminalApp).then(() => setTerms({ ...terms, current: v as TerminalApp }), fail)}>
+                <SelectTrigger id="home-terminal" size="default" className={pick}><SelectValue /></SelectTrigger>
+                <SelectContent>{terms.installed.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+              </Select>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

@@ -400,6 +400,11 @@ type HomeTheme = 'system' | 'light' | 'dark';
 const homeTheme = (): HomeTheme => { const t = readAppSettings().theme; return t === 'light' || t === 'dark' ? t : 'system'; };
 const homeDark = () => (homeTheme() === 'system' ? nativeTheme.shouldUseDarkColors : homeTheme() === 'dark');
 
+// The bundle's icon.icns is the dark one (an .icns holds one appearance; design/icon/README.md says why there is no
+// switching .icon yet), so while Trove runs the Dock icon follows the theme Home is in: the one last used in an editor
+// window, else the system's. In `pnpm dev:desktop` this also replaces the stock Electron icon.
+const dockIcon = () => { if (process.platform === 'darwin') app.dock?.setIcon(join(app.getAppPath(), 'assets', homeDark() ? 'icon.png' : 'icon-light.png')); };
+
 /** Where new worktrees go: the folder picked with the dialog's cog, else one folder for all of them, out of the user's code. */
 /** The permission mode agents start with: the app setting, else bypass. */
 const agentMode = (): AgentMode => { const m = readAppSettings().agentMode; return AGENT_MODES.includes(m as AgentMode) ? (m as AgentMode) : 'bypass'; };
@@ -638,7 +643,7 @@ ipcMain.handle('trove:setTerminal', (_e, t: unknown) => {
 });
 ipcMain.handle('trove:mode', () => agentMode());
 ipcMain.handle('trove:theme', () => homeTheme());
-ipcMain.on('trove:setTheme', (_e, t: unknown) => { if ((t === 'system' || t === 'light' || t === 'dark') && t !== homeTheme()) writeAppSettings({ theme: t }); });
+ipcMain.on('trove:setTheme', (_e, t: unknown) => { if ((t === 'system' || t === 'light' || t === 'dark') && t !== homeTheme()) { writeAppSettings({ theme: t }); dockIcon(); } });
 ipcMain.handle('trove:setMode', (_e, m: unknown) => {
   if (!AGENT_MODES.includes(m as AgentMode)) throw new Error(`${String(m)} is not a permission mode`);
   writeAppSettings({ agentMode: m as AgentMode });
@@ -729,10 +734,6 @@ app.on('open-file', (e, path) => {
 });
 
 app.whenReady().then(() => {
-  // The bundle's icon.icns is the dark one (an .icns holds one appearance; design/icon/README.md says
-  // why there is no switching .icon yet), so while Trove runs the Dock follows light and dark mode.
-  // In `pnpm dev:desktop` this also replaces the stock Electron icon.
-  const dockIcon = () => app.dock?.setIcon(join(app.getAppPath(), 'assets', nativeTheme.shouldUseDarkColors ? 'icon.png' : 'icon-light.png'));
   if (process.platform === 'darwin') { dockIcon(); nativeTheme.on('updated', dockIcon); }
   buildMenu();
   if (launched.length) launched.splice(0).forEach(openPath);
