@@ -44,10 +44,10 @@ function useSession() {
   return session;
 }
 
-/** What the agent waits on the user for that needs them now: a permission prompt or a question (POST /api/signal). */
+/** What the agent waits on the user for that needs them now: a permission prompt, a question or a sign-in (POST /api/signal). */
 export const useNeedsYou = () => useStore((s) => {
   const w = s.source?.agentInfo?.waiting;
-  return w === 'permission' || w === 'question' ? w : null;
+  return w === 'permission' || w === 'question' || w === 'login' ? w : null;
 });
 
 export function ChangesColumn() {
@@ -183,7 +183,7 @@ function useAgentState(session: Session | null) {
   const running = !!session?.running;
   const connected = !!info?.connected;
   const files = busy ? busy.split('\n') : [];
-  const state = needs ? (needs === 'question' ? 'has a question' : 'needs you')
+  const state = needs ? (needs === 'question' ? 'has a question' : needs === 'login' ? 'needs you to sign in' : 'needs you')
     : !connected && !running ? 'not running'
     : info?.waiting === 'idle' ? 'done, waiting for you'
     : files.length ? 'working'
@@ -280,7 +280,7 @@ function AgentTerminal({ session, column }: { session: Session; column: React.Re
   // Enter, or Escape or a digit at a prompt, answers it (after a turn, Enter sends the next one): the agent works again.
   const typed = (d: string) => {
     const w = info?.waiting;
-    if (!w || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
+    if (!w || w === 'login' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
     answered.current = info.since;
     void api('signal', { kind: 'working' }).catch(() => {});
     if (auto.current) { auto.current = false; set({ drawer: false }); }

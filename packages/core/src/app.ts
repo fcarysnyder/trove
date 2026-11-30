@@ -634,7 +634,7 @@ export function createApp(o: AppOptions): App {
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
     'POST /api/signal': (_, { kind, text, reply, end }) => {
-      if (!['permission', 'question', 'idle', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle or working' }];
+      if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string')) return [400, { error: 'text and reply are strings' }];
       if (end === true) {
         const body = reply?.trim().slice(0, 20000);

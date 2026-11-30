@@ -284,6 +284,10 @@ async function launchAgent(tool: AgentTool, s: SourceWindow): Promise<void> {
 const pty = createRequire(import.meta.url)('../node-pty') as typeof import('node-pty');
 const TAIL = 256 * 1024; // what a reloaded page replays; nothing survives an app restart
 
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+/** What Claude Code and Codex print when signed out or their sign-in expired. */
+const SIGNED_OUT = /run \/login|Not logged in|Invalid API key|codex login/i;
+
 /** The agent in the login shell (the PATH `tools()` found it on), in the repository. One per window. */
 function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number): void {
   if (s.pty && s.pty.exitCode === null) return;
@@ -300,7 +304,14 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
   const session: Pty = { proc, tool, tail: '', exitCode: null };
   const send = (channel: string, arg: unknown) => { if (s.pty === session && !s.win.isDestroyed()) s.win.webContents.send(channel, arg); };
   let carry = ''; // an OSC 9 notification cut between chunks
+  let loginAt = 0;
+  void call(s.port, 'POST', '/api/signal', { kind: 'working' }).catch(() => {}); // a fresh start clears what the last one waited on
   proc.onData((d) => {
+    // Signed out: Claude Code says to run /login and then sits there. Tell the page (at most every 30s, as the screen redraws).
+    if (Date.now() - loginAt > 30_000 && SIGNED_OUT.test(d.replace(ANSI, ''))) {
+      loginAt = Date.now();
+      void call(s.port, 'POST', '/api/signal', { kind: 'login', text: 'Sign in with /login, then restart the agent' }).catch(() => {});
+    }
     const n = osc9(d, carry);
     carry = n.carry;
     const text = n.texts.at(-1);

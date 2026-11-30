@@ -134,7 +134,7 @@ export type UpdateState = { state: 'none' } | { state: 'downloading'; version: s
 /** Where the desktop starts an agent: 'Trove' is the terminal in the window's Agent pane, the rest are macOS terminal apps. */
 export type TerminalApp = 'Trove' | 'Terminal' | 'iTerm' | 'Ghostty' | 'WezTerm' | 'kitty' | 'Alacritty';
 /** What the agent waits on the user for: a permission prompt, a question (an elicitation dialog), or its turn ended. */
-export type AgentWaiting = 'permission' | 'question' | 'idle';
+export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login'; // login: the agent CLI is signed out (seen in the desktop's terminal)
 /**
  * The agent attached to a server, set by `trove attach` (POST /api/agent) and kept in state.json.
  * With nothing attached: {id: 'other', label: 'the agent', connected: false, at: null, waiting: null, since: null}.
