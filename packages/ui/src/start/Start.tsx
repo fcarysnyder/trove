@@ -198,8 +198,8 @@ function Home({ recents, probes, reload, onOpen }: { recents: Recent[]; probes: 
       <div aria-hidden data-mark className={cn('group/mark absolute z-10 size-[440px] origin-top-left transition-[left,top,scale] duration-700 ease-[cubic-bezier(.7,0,.2,1)] motion-reduce:transition-none',
         phase === 'intro' ? 'top-16 left-[calc(50%-132px)] scale-[.6]' : 'top-7 left-[calc(100%-124px)] scale-[.24]')}>
         {/* The T's light on the room: a soft wash that moves with the cube. */}
-        <div className="pointer-events-none absolute -inset-[110%] rounded-full bg-[radial-gradient(closest-side,rgba(246,142,54,.09),rgba(246,142,54,.03)_45%,transparent)]" />
-        <div className="pointer-events-none absolute -inset-[110%] rounded-full bg-[radial-gradient(closest-side,rgba(246,142,54,.16),rgba(246,142,54,.05)_45%,transparent)] opacity-0 transition-opacity duration-300 group-hover/mark:opacity-100" />
+        <div className="pointer-events-none absolute -inset-[110%] rounded-full bg-[radial-gradient(closest-side,rgba(246,142,54,.06),rgba(246,142,54,.047)_20%,rgba(246,142,54,.025)_40%,rgba(246,142,54,.01)_60%,rgba(246,142,54,.003)_80%,transparent)]" />
+        <div className="pointer-events-none absolute -inset-[110%] rounded-full bg-[radial-gradient(closest-side,rgba(246,142,54,.1),rgba(246,142,54,.078)_20%,rgba(246,142,54,.042)_40%,rgba(246,142,54,.017)_60%,rgba(246,142,54,.004)_80%,transparent)] opacity-0 transition-opacity duration-300 group-hover/mark:opacity-100" />
         <Suspense fallback={null}><Cube intro={intro} onIntroDone={() => setPhase('ui')} /></Suspense>
       </div>
       <header {...drop(0)} className={cn(drop(0).className, 'flex h-40 shrink-0 flex-col justify-center pr-48 pl-4')}>
@@ -208,10 +208,10 @@ function Home({ recents, probes, reload, onOpen }: { recents: Recent[]; probes: 
       </header>
       <div {...drop(1)} className={cn(drop(1).className, 'relative mt-6 flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card/60')}>
         {/* The T's light on the table's top edge, centred under the T: the mark's middle is 71px in from the right. */}
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_45%,rgba(255,160,90,.55)_calc(100%_-_100px),rgba(255,160,90,.55)_calc(100%_-_42px),transparent)]" />
-        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-2/5 h-12 bg-[radial-gradient(55%_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.07),transparent)]" />
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[linear-gradient(90deg,transparent_30%,rgba(255,186,125,.95)_calc(100%_-_112px),rgba(255,186,125,.95)_calc(100%_-_30px),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
-        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-1/4 z-10 h-12 bg-[radial-gradient(60%_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.17),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_calc(100%_-_181px),rgba(255,160,90,.55)_calc(100%_-_100px),rgba(255,160,90,.55)_calc(100%_-_42px),transparent)]" />
+        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-2/5 h-12 bg-[radial-gradient(120px_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.07),transparent)]" />
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[linear-gradient(90deg,transparent_calc(100%_-_196px),rgba(255,186,125,.95)_calc(100%_-_112px),rgba(255,186,125,.95)_calc(100%_-_30px),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
+        <span aria-hidden className="pointer-events-none absolute top-0 right-0 left-1/4 z-10 h-12 bg-[radial-gradient(140px_100%_at_calc(100%_-_71px)_0,rgba(246,142,54,.17),transparent)] opacity-0 transition-opacity duration-300 group-has-[[data-mark]:hover]/home:opacity-100 motion-reduce:transition-none" />
         <Tabs.Root className="shrink-0" value={show} onValueChange={(v) => { setShow(v as Show); save('start-show', v); }}>
           <div className="relative flex h-12 items-center gap-4 border-b bg-secondary/40 pr-2.5 pl-4">
             <Tabs.List aria-label="Show" className="flex h-full gap-4">
