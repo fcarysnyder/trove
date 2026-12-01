@@ -9,6 +9,15 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-30
+
+Home's cube and its glow are softer, so each block of the T is easier to see.
+
+### Changed
+
+- The cube's orange is less saturated, and hovering brightens it much less.
+- The glow around the cube is fainter and fades out gradually, and the highlight on the recents table stays within it.
+
 ## [0.9.0] - 2026-11-30
 
 The terminal is now the one place you talk to the agent, and Activity shows

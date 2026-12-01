@@ -6,14 +6,14 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
-const EASY = { metal: '#f68e36', finish: 0.67, heat: 0.32, halo: 0.35, flicker: 0.63, weight: 0.6, key: 0.3, glass: 0.08, reach: 0.75, roundness: 0.2, gap: 0.1, tint: '#f2851f' };
+const EASY = { metal: '#e69255', finish: 0.67, heat: 0.32, halo: 0.35, flicker: 0.63, weight: 0.6, key: 0.3, glass: 0.08, reach: 0.75, roundness: 0.2, gap: 0.1, tint: '#dd8744' };
 
 function derive(e = EASY) {
   const h = e.heat, v = e.glass;
   return {
     spacing: 1 + e.gap,
     metal: { color: e.metal, metalness: 0.1 + 0.8 * e.finish, roughness: 0.55 - 0.2 * e.finish, anisotropy: 0.9 * e.finish, env: 0.6 + 0.8 * e.finish, bump: 1.5 * e.finish,
-      glow: 0.1 + h, radius: 0.02 + 0.12 * e.roundness },
+      glow: 0.22, radius: 0.02 + 0.12 * e.roundness },
     // The round halo is a quarter of what was tuned: the panes and the T's boxy ghosts carry the glow now.
     halo: { opacity: 0.25 * (0.15 + 0.35 * e.halo) * (0.4 + 0.6 * h), size: 1.6 + 2.4 * e.halo, bigOpacity: 0.25 * 0.3 * e.halo * (0.4 + 0.6 * h), bigSize: 4 + 6 * e.halo },
     ghost: [[1.28, 0.16], [1.62, 0.08]].map(([scale, o]) => ({ scale: scale!, opacity: o! * (0.4 + 0.6 * h) })),
@@ -213,11 +213,11 @@ export default function Cube({ intro, onIntroDone }: { intro: boolean; onIntroDo
       const stoked = ready && (hover || drag);
       heat += ((stoked ? 1 : 0) - heat) * (1 - Math.exp(-dt / (stoked ? 0.12 : 0.35)));
       const t = now / 1000, f = still ? 1 : 1 + P.flicker * 0.18 * (0.5 * Math.sin(t * 1.3) + 0.3 * Math.sin(t * 3.1 + 1.7) + 0.2 * Math.sin(t * 7.7 + 4.1));
-      const glow = (0.1 + (P.metal.glow - 0.1) * lit) * f * (1 + 1.5 * heat);
+      const glow = (0.1 + (P.metal.glow - 0.1) * lit) * f * (1 + 0.3 * heat);
       tops.forEach((m) => ((m.material as THREE.MeshPhysicalMaterial).emissiveIntensity = glow));
       overMat.emissiveIntensity = glow; overMat.opacity = P.solid * lit;
-      haloMat.opacity = Math.min(1, P.halo.opacity * lit * f * (1 + 2.5 * heat) * haloK); bigHaloMat.opacity = Math.min(1, P.halo.bigOpacity * lit * f * (1 + 3 * heat) * haloK); U.uLit.value = lit * f * (1 + 1.2 * heat);
-      ghostMats.forEach((m, i) => (m.opacity = P.ghost[i]!.opacity * lit * f * (1 + 1.5 * heat) * haloK));
+      haloMat.opacity = Math.min(1, P.halo.opacity * lit * f * (1 + 1.2 * heat) * haloK); bigHaloMat.opacity = Math.min(1, P.halo.bigOpacity * lit * f * (1 + 1.5 * heat) * haloK); U.uLit.value = lit * f * (1 + 0.4 * heat);
+      ghostMats.forEach((m, i) => (m.opacity = P.ghost[i]!.opacity * lit * f * (1 + 0.4 * heat) * haloK));
       g.updateMatrixWorld(); tops.forEach((m, i) => m.getWorldPosition(lamps[i]));
       r.render(scene, cam);
       if (tx) {
