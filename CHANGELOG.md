@@ -9,7 +9,7 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
-## [0.9.2] - 2026-12-01
+## [0.10.0] - 2026-12-01
 
 Trove's desktop app now works on first run: it bundles its plugin and helps you connect Claude Code or Codex, and you can create markdown files from the Files column.
 
