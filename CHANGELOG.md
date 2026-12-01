@@ -9,6 +9,21 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+Trove's desktop app now works on first run: it bundles its plugin and helps you connect Claude Code or Codex, and you can create markdown files from the Files column.
+
+### Added
+
+- A "Connect your agents" card over the document when no agent is connected, and a Connect modal from the top-right status, with steps for Claude Code, Codex and other agents.
+- The desktop app bundles the Trove plugin, so an agent it starts is attached without installing anything. Add buttons install the plugin into your own Claude Code or Codex.
+- A "+" in Files creates a `.md` or `.mdx` file, with a name and the folder it goes in.
+- "Trove is already serving this folder" errors offer Open in browser.
+
+### Fixed
+
+- A terminal session whose agent exited can be closed, and a missing Claude or Codex CLI shows the command to install it.
+
 ## [0.9.1] - 2026-11-30
 
 Home's cube and its glow are softer, so each block of the T is easier to see.
