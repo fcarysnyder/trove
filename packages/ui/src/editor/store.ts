@@ -58,6 +58,8 @@ export interface State {
   showNew: boolean;
   htmlView: 'preview' | 'source'; // an HTML file shows rendered or as text
   drawer: boolean; // the agent's terminal drawer is open (desktop)
+  later: boolean; // the Connect your agents card was put away (this window)
+  setup: boolean; // the Connect your agent dialog is open
   landing: string | null; // the Stack handoff: the newest turn before a send; the next turn to appear lands
   hidden: { files: boolean; changes: boolean };
   activity: Activity[]; // the top of the Changes thread, loaded while the column shows
@@ -105,6 +107,8 @@ let state: State = {
   showNew: load<boolean | null>('show-new', null) ?? true,
   htmlView: 'preview',
   drawer: false,
+  later: false,
+  setup: false,
   landing: null,
   hidden: { files: load<boolean>('hide-files', false) === true, changes: load<boolean>('hide-changes', false) === true},
   activity: [],

@@ -1,18 +1,17 @@
 import { countStates } from '@trove/core/anchor';
-import { attachCommand, type AgentTool } from '@trove/core/types';
-import { ChevronLeft, ChevronRight, CircleCheck, Copy, House, Settings, Unplug, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { openError } from '@/lib/openError';
+import type { AgentTool } from '@trove/core/types';
+import { ChevronLeft, ChevronRight, CircleCheck, House, Settings, Unplug, X } from 'lucide-react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PROGRESS, stateInfo } from '@/lib/status';
-import { copy } from '@/lib/copy';
 import { dirOf, folderText, nameOf, plural } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { dismissQuestion, reveal, step, togglePanel, visible } from './actions';
 import { Count, IconButton } from './bits';
+import { ConnectDialog } from './ConnectDialog';
 import { Icon } from './StateIcon';
 import { get, set, useFolder, useNames, useStore } from './store';
 import { Switcher } from './Switcher';
@@ -154,79 +153,20 @@ export function Notice() {
   );
 }
 
-// The desktop opens the editor with ?waiting=claude|codex after starting that agent.
-const waiting = new URLSearchParams(location.search).get('waiting') as AgentTool | null;
-const TOOLS: [AgentTool, string][] = [['claude', 'Claude Code'], ['codex', 'Codex']];
-
-/**
- * Who is attached, and attaching one: on the desktop a Start button per tool starts it, attached
- * to this server; the commands to copy (each tool's start command, the events log, the done command) come second.
- */
+/** Who is attached; the button opens the setup (ConnectDialog), which starts one. */
 function Connect() {
   const source = useStore((s) => s.source)!;
   const n = useNames();
-  const [open, setOpen] = useState(false);
-  const [commands, setCommands] = useState(false);
-  const [starting, setStarting] = useState<AgentTool | null>(waiting);
-  const [tools, setTools] = useState<Record<AgentTool, boolean> | null>(null);
-  const bridge = window.trove;
   const agent = source.agentInfo;
-  useEffect(() => { if (agent?.connected) setStarting(null); }, [agent?.connected]);
-  useEffect(() => { if (open && bridge && !tools) void bridge.tools().then(setTools, () => {}); }, [open]);
-  const start = (tool: AgentTool) => {
-    setOpen(false);
-    setStarting(tool);
-    bridge!.open({ path: source.root, agent: tool, kind: source.kind }).catch((e: unknown) => { setStarting(null); toast(e instanceof Error ? e.message : String(e)); });
-  };
-  const rows = [
-    ...TOOLS.map(([tool, label]) => [label, attachCommand(tool, source.root, source.port)] as const),
-    ['Events log', source.eventsLog], ['Done command', source.doneCommand],
-  ] as const;
-  const label = TOOLS.find(([t]) => t === starting)?.[1];
+  const start = (tool: AgentTool) => void window.trove!.open({ path: source.root, agent: tool, kind: source.kind }).catch(openError);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {agent?.connected ? (
-          <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">
-            <CircleCheck className="size-3.5 text-good" aria-hidden />{n.Agent} connected
-          </Button>
-        ) : (
-          <Button variant="ghost" size="sm" className="gap-1.5 px-2 text-xs font-normal text-foreground">
-            <span className={cn('size-2 rounded-full border border-muted-foreground', label && 'animate-pulse')} aria-hidden />
-            {label ? `Starting ${label}…` : 'No agent connected'}
-          </Button>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="end" onOpenAutoFocus={(e) => e.preventDefault()} className="w-[420px] gap-3">
-        <div className="font-semibold text-foreground">{agent?.connected ? `${n.Agent} is connected` : 'Connect an agent'}</div>
-        {bridge && (
-          <div className="flex gap-2">
-            {TOOLS.map(([tool, text], k) => (
-              <Button key={tool} variant={k ? 'outline' : 'default'} className="flex-1" disabled={tools?.[tool] === false} onClick={() => start(tool)}>
-                {tools?.[tool] === false ? `${text} not installed` : `Start ${text}`}
-              </Button>
-            ))}
-          </div>
-        )}
-        <Collapsible open={!bridge || commands} onOpenChange={setCommands}>
-          {bridge && (
-            <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-              <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden />Copy a command instead
-            </CollapsibleTrigger>
-          )}
-          <CollapsibleContent className={cn('flex flex-col gap-3', bridge && 'pt-3')}>
-            {rows.map(([label, value]) => (
-              <div key={label} className="flex flex-col gap-1">
-                <span className="text-xs text-muted-foreground">{label}</span>
-                <div className="flex items-start gap-1">
-                  <code className="min-w-0 flex-1 rounded-sm bg-background px-2 py-1 font-mono text-xs break-all text-foreground">{value}</code>
-                  <IconButton label={`Copy ${label}`} onClick={() => copy(value)}><Copy /></IconButton>
-                </div>
-              </div>
-            ))}
-          </CollapsibleContent>
-        </Collapsible>
-      </PopoverContent>
-    </Popover>
+    <>
+      <Button variant="ghost" size="sm" aria-haspopup="dialog" className="gap-1.5 px-2 text-xs font-normal text-foreground" onClick={() => set({ setup: true, later: true })}>
+        {agent?.connected
+          ? <><CircleCheck className="size-3.5 text-good" aria-hidden />{n.Agent} connected</>
+          : <><span className="size-2 rounded-full border border-muted-foreground" aria-hidden />No agent connected</>}
+      </Button>
+      <ConnectDialog onStart={start} />
+    </>
   );
 }

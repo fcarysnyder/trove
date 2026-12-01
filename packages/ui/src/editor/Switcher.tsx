@@ -2,6 +2,7 @@
 // desktop the recents and Open repository…), Worktree (only when the repository has more than one) and
 // Branch (switch here, or open the worktree a branch is checked out in), each with its own filter. A
 // server serves one root, so another worktree opens elsewhere.
+import { openError } from '@/lib/openError';
 import { recentName, type BranchInfo } from '@trove/core/types';
 import { BookMarked, Check, ChevronDown, Copy, FileText, FolderOpen, FolderTree, Search } from 'lucide-react';
 import { Tabs } from 'radix-ui';
@@ -174,7 +175,7 @@ function RepoTab() {
       if (!picked.git) return void toast('Not a git repository');
       await bridge!.open({ path: picked.path });
     } catch (e) {
-      toast(errText(e));
+      openError(e);
     }
   };
   const rows: Row[] = [
@@ -247,7 +248,7 @@ function ServeDialog() {
 function FolderMenu({ root, className, children }: { root: string; className: string; children: ReactNode }) {
   const recents = useStore((s) => s.recents).filter((r) => r.path !== root || r.file);
   const bridge = window.trove!;
-  const pick = (p: Promise<string | null | undefined>) => void p.then((path) => (path ? bridge.open({ path }) : undefined)).catch((e) => toast(errText(e)));
+  const pick = (p: Promise<string | null | undefined>) => void p.then((path) => (path ? bridge.open({ path }) : undefined)).catch(openError);
   const item = (r: (typeof recents)[number]) => (
     <DropdownMenuItem key={`${r.path}\n${r.file ?? ''}`} title={r.file ?? r.path} onSelect={() => void openRecent(r)}>
       {r.kind === 'git' ? <BookMarked /> : r.file ? <FileText /> : <FolderOpen />}

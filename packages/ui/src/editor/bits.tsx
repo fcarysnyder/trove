@@ -1,10 +1,12 @@
 // Small shared pieces: how long since, a count badge, an icon button with a tooltip, a folder + name label.
-import type { SourceInfo } from '@trove/core/types';
+import { INSTALL_COMMANDS, type AgentTool, type SourceInfo } from '@trove/core/types';
+import { Copy } from 'lucide-react';
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { copy } from '@/lib/copy';
 import { dirOf, folderText, nameOf } from '@/lib/text';
 
 /** An underlined tab trigger (radix Tabs): the Agent pane's and Home's. */
@@ -62,3 +64,14 @@ export const nothingText = (source: SourceInfo | null) =>
 export const TitleStrip = ({ title }: { title?: string }) =>
   window.trove && /Mac/.test(navigator.userAgent)
     ? <div aria-hidden className="flex h-8 shrink-0 items-center justify-center border-b text-[13px] font-medium text-muted-foreground select-none [-webkit-app-region:drag]">{title}</div> : null;
+
+/** A missing agent CLI and the command that installs it. */
+export const InstallCommand = ({ tool }: { tool: AgentTool }) => (
+  <div className="flex flex-col gap-1">
+    <span className="text-xs text-muted-foreground">{tool === 'claude' ? 'Claude Code' : 'Codex'} not installed</span>
+    <div className="flex items-start gap-1">
+      <code className="min-w-0 flex-1 rounded-sm bg-background px-2 py-1 font-mono text-xs break-all text-foreground">{INSTALL_COMMANDS[tool]}</code>
+      <IconButton label="Copy install command" onClick={() => copy(INSTALL_COMMANDS[tool])}><Copy /></IconButton>
+    </div>
+  </div>
+);

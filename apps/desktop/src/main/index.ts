@@ -4,9 +4,9 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { AGENT_MODES, attachCommand, call, DEFAULT_DOC_TYPES, inGit, probeGit, recentName, serve, type AgentMode, type AgentTool, type App, type GitScope, type SourceKind, type TerminalApp, type OpenRequest, type Recent, type UpdateState } from '@trove/core';
+import { AGENT_MODES, attachCommand, call, DEFAULT_DOC_TYPES, inGit, PLUGIN_COMMANDS, probeGit, recentName, serve, type AgentMode, type AgentSetup, type AgentTool, type App, type GitScope, type SourceKind, type TerminalApp, type OpenRequest, type Recent, type UpdateState } from '@trove/core';
 import { randomUUID } from 'node:crypto';
 import type { IPty } from 'node-pty';
 import { checkForUpdate, installUpdate, updateState, watchForUpdates } from './update';
@@ -242,6 +242,52 @@ async function tools(): Promise<Record<AgentTool, boolean>> {
   return { claude, codex };
 }
 
+// out/plugin, copied there by electron.vite.config.ts: unpacked from the asar when packaged, as the agent reads it.
+const PLUGIN = fileURLToPath(new URL('../plugin', import.meta.url)).replace('app.asar', 'app.asar.unpacked');
+
+/** A command in the user's login shell: its output after a marker, past whatever the shell prints first. */
+async function shellOut(command: string, timeout = 15000): Promise<string> {
+  const done = run(process.env.SHELL || '/bin/zsh', ['-ilc', `echo __TROVE__; ${command}`], { timeout });
+  done.child.stdin?.end(); // nothing to answer a prompt with
+  const { stdout } = await done;
+  return stdout.slice(stdout.indexOf('__TROVE__') + '__TROVE__'.length);
+}
+
+// A Codex without `plugin` in its help takes `codex plugin …` as a prompt, so it is asked before anything else.
+const codexHasPlugins = () => shellOut('codex --help').then((help) => /^\s+plugin\s/m.test(help), () => false);
+
+async function setup(tool: AgentTool, found: boolean): Promise<AgentSetup> {
+  if (!found) return 'missing';
+  if (tool === 'codex' && !(await codexHasPlugins())) return 'old';
+  try {
+    const out = await shellOut(`${tool} plugin list --json`);
+    const list = JSON.parse(out.slice(out.search(/^[[{]/m)));
+    const plugins: { id?: string; pluginId?: string; enabled?: boolean }[] = tool === 'claude' ? list : list.installed;
+    return plugins.some((p) => (p.id ?? p.pluginId) === 'trove@trove' && p.enabled !== false) ? 'ready' : 'plugin';
+  } catch {
+    return 'plugin';
+  }
+}
+
+async function agents(): Promise<Record<AgentTool, AgentSetup>> {
+  const found = await tools();
+  const [claude, codex] = await Promise.all(TOOLS.map((t) => setup(t, found[t])));
+  return { claude, codex };
+}
+
+// Adding a marketplace that is already there may fail, so only the install's result counts.
+// Claude: an installed but disabled copy needs enabling; enabling one that is on fails, harmlessly.
+const INSTALL_PLUGIN: Record<AgentTool, string> = {
+  claude: `${PLUGIN_COMMANDS.claude} && { claude plugin enable trove@trove || true; }`,
+  codex: PLUGIN_COMMANDS.codex,
+};
+async function installPlugin(tool: AgentTool): Promise<void> {
+  if (tool === 'codex' && !(await codexHasPlugins())) throw new Error('Update Codex to add plugins');
+  await shellOut(INSTALL_PLUGIN[tool], 120_000).catch((e: { stderr?: string; message: string }) => {
+    throw new Error((e.stderr || e.message).trim().split('\n').at(-1));
+  });
+}
+
 /**
  * How each terminal app is handed the agent's script: Terminal and iTerm run a .command file opened with
  * them; the others take a command on their own command line, in a new instance (-n). Warp and Hyper are
@@ -271,7 +317,7 @@ async function launchAgent(tool: AgentTool, s: SourceWindow): Promise<void> {
   const t = terminal();
   if (t === 'Trove') return startPty(s, tool, 80, 24); // the page resizes it to the pane when it attaches
   const script = join(app.getPath('temp'), `trove-${tool}-${s.port}.command`);
-  writeFileSync(script, `#!/bin/sh\n${attachCommand(tool, s.root, s.port, true, agentMode())}\n`);
+  writeFileSync(script, `#!/bin/sh\n${attachCommand(tool, s.root, s.port, true, agentMode(), '', PLUGIN)}\n`);
   chmodSync(script, 0o755);
   await run('open', TERMINAL_ARGS[t](script)).catch((e: { stderr?: string; message: string }) => {
     throw new Error(`${t} did not open: ${(e.stderr || e.message).trim()}`);
@@ -297,7 +343,7 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
   if (tool === 'claude') {
     flags = s.claude && claudeSaved(s.claude) ? `--resume ${s.claude}` : `--session-id ${(s.claude = randomUUID())}`;
   }
-  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), flags)], {
+  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), flags, PLUGIN)], {
     // TROVE_PORT: the plugin's hooks reach this window's server, even for a folder inside a repository.
     cwd: s.root, cols, rows, name: 'xterm-256color', env: { ...process.env, COLORTERM: 'truecolor', TROVE_PORT: String(s.port) },
   });
@@ -633,6 +679,11 @@ ipcMain.handle('trove:open', (_e, req: unknown) => {
   return openSource({ path: str(r.path), scope: r.scope as GitScope | undefined, base: r.base as string | null | undefined, agent: r.agent as AgentTool | null | undefined, kind: r.kind });
 });
 ipcMain.handle('trove:tools', () => tools());
+ipcMain.handle('trove:agents', () => agents());
+ipcMain.handle('trove:installPlugin', (_e, tool: unknown) => {
+  if (!TOOLS.includes(tool as AgentTool)) throw new Error(`unknown agent ${String(tool)}`);
+  return installPlugin(tool as AgentTool);
+});
 ipcMain.handle('trove:update', () => updateState());
 ipcMain.handle('trove:installUpdate', () => installUpdate());
 ipcMain.handle('trove:terminals', () => ({ installed: terminals(), current: terminal() }));
@@ -693,6 +744,7 @@ ipcMain.on('trove:pty:resize', (e, cols: unknown, rows: unknown) => {
   if (p?.exitCode === null) p.proc.resize(size(cols), size(rows));
 });
 ipcMain.handle('trove:pty:kill', (e) => { const s = own(e); if (s) killPty(s); });
+ipcMain.handle('trove:pty:close', (e) => { const s = own(e); if (s?.pty && s.pty.exitCode !== null) s.pty = null; });
 ipcMain.handle('trove:pty:state', (e) => {
   const p = own(e)?.pty;
   return p ? { tool: p.tool, tail: p.tail, exitCode: p.exitCode } : null;

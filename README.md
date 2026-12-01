@@ -66,6 +66,13 @@ to get out of sync with the repository, and nothing to clean up when you stop.
 Then ask Claude to review your docs. The `markdown-editor` skill starts the server, gives you the
 URL, applies the comments you send and releases each file when it is done.
 
+### Codex plugin
+
+```sh
+codex plugin marketplace add fcarysnyder/trove
+codex plugin add trove@trove
+```
+
 ### CLI
 
 Trove is not on npm yet. Each [release](https://github.com/fcarysnyder/trove/releases/latest) has the CLI as
@@ -104,7 +111,9 @@ Applications. It runs on Apple silicon Macs.
 
 The app opens a repository, picks a worktree and branch, and can start Claude Code or Codex,
 already attached to that window's server, in a terminal inside the window, or in your own terminal app. Each repository gets its own window and its own
-server on a random local port.
+server on a random local port. It carries its own copy of the plugin, so an agent started from the app
+needs nothing installed beyond its CLI and Node 22. A card shown while no agent is connected leads to the setup behind the top bar's agent status, which installs the plugin
+into Claude Code and Codex for the sessions you start yourself.
 
 To run it from a checkout instead:
 
