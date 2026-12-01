@@ -26,6 +26,10 @@ worktree chosen from the Current worktree menu, needs its own server there.
 
 ## Start
 
+If `${CLAUDE_PLUGIN_ROOT}` reaches you unreplaced, it is this plugin's folder: two levels above
+the folder holding this file. Where a command says `--agent claude` and you are Codex, pass
+`--agent codex`.
+
 **Attach to a running Trove first, always.** Run `node "${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs" info --root <repo>`.
 If it answers (the desktop app or another session already serves this repository), run
 `node "${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs" attach --root <repo> --agent claude` instead of step 1.

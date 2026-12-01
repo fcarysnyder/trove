@@ -3,6 +3,7 @@
 // other folder as a folder), File (its folder, the file selected) and Clone. A window opens directly; the
 // agent a recent remembers starts with it. In a plain browser there is no bridge, so it says how to run
 // the server instead.
+import { openError } from '@/lib/openError';
 import type { AgentMode, GitProbe, Recent, TerminalApp, Theme, UpdateState } from '@trove/core/types';
 import { AGENT_MODES, recentName } from '@trove/core/types';
 import { ArrowLeft, ChevronRight, FileCode, FileText, Folder, FolderOpen, GitBranch, Pin, Settings, X } from 'lucide-react';
@@ -38,7 +39,7 @@ const INTRO = (() => {
 let introSeen = !INTRO; // Back from Open returns to a settled Home
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const fail = (e: unknown) => void toast(errText(e));
+const fail = openError;
 
 const asTheme = (t: unknown): Theme => (t === 'light' || t === 'dark' ? t : 'system');
 

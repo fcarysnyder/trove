@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { running, serve } from '../src/app.js';
+import { call, running, serve } from '../src/app.js';
 
 test('a second server on a repository refuses until the first closes; a stale server.json is overwritten', async () => {
   const root = mkdtempSync(join(tmpdir(), 'trove-one-'));
@@ -44,4 +44,25 @@ test('a folder server is found from the folder, a file in it or a folder below i
   }
   expect(await running(root)).toBe(null);
   rmSync(root, { recursive: true, force: true });
+}, 30_000);
+
+test('POST /api/create makes name.md / name.mdx in a folder under the root, and refuses a taken name, a bad name or a folder outside', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'trove-create-')));
+  mkdirSync(join(root, 'sub'));
+  writeFileSync(join(root, 'a.md'), '# A\n');
+  const s = await serve({ root, port: 0, uiDir: null, agent: null, log: () => {} });
+  try {
+    const make = (body: object) => call(s.port, 'POST', '/api/create', body);
+    expect((await make({ ext: 'md', name: 'b' })).body.path).toBe('b.md');
+    expect((await make({ ext: 'mdx', name: 'c.mdx', dir: 'sub' })).body.path).toBe('sub/c.mdx');
+    expect((await make({ ext: 'md', name: 'a' })).status).toBe(409);
+    for (const bad of [{ ext: 'txt', name: 'x' }, { ext: 'md', name: '' }, { ext: 'md', name: '../x' }, { ext: 'md', name: 'x', dir: '..' }])
+      expect((await make(bad)).status).toBeGreaterThanOrEqual(400);
+    const files = (await call(s.port, 'GET', '/api/files')).body.files.map((f: { path: string }) => f.path);
+    expect(files).toEqual(expect.arrayContaining(['b.md', 'sub/c.mdx']));
+  } finally {
+    await s.app.close();
+    rmSync(s.app.info().stateDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
 }, 30_000);

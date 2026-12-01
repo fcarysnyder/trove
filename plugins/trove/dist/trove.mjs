@@ -2664,6 +2664,27 @@ function createApp(o) {
       saveState();
       return [200, git()];
     },
+    // A new markdown file `name`.<ext> in `dir` (a folder under the root, '' for the root). Turns the type on so it lists.
+    "POST /api/create": (_2, { ext, dir: dir2 = "", name }) => {
+      if (ext !== "md" && ext !== "mdx") return [400, { error: "ext is md or mdx" }];
+      const base = typeof name === "string" ? name.trim().replace(/\.mdx?$/i, "") : "";
+      if (!base || /[\\/]/.test(base) || base.startsWith(".")) return [400, { error: "name is a file name, without a folder" }];
+      let at2;
+      try {
+        at2 = realpathSync2(resolve(top, String(dir2)));
+      } catch {
+        return [404, { error: "no such folder" }];
+      }
+      const folder = relative(top, at2).split(sep).join("/");
+      if (folder.startsWith("..") || folder === ".git" || folder.startsWith(".git/") || !statSync2(at2).isDirectory()) return [400, { error: "folder is inside the root" }];
+      const rel = `${folder ? folder + "/" : ""}${base}.${ext}`;
+      if (existsSync2(join4(top, rel))) return [409, { error: `${rel} already exists` }];
+      write(rel, `# ${base}
+
+`);
+      enableTypeFor(rel);
+      return [200, { path: rel }];
+    },
     "GET /api/settings": () => [200, current],
     // A partial merge. Keys this run got from options (--scope, --exclude) give way to the user's
     // choice. Types, exclude, scope and base apply on the next list(), which every request runs.

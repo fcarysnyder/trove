@@ -1,4 +1,5 @@
 import { findAnchor, type AnchorHit } from '@trove/core/anchor';
+import { ConnectAgents } from './ConnectAgents';
 import type { DiffOp } from '@trove/core/anchor';
 import { GitBranch, MessageSquare, PanelLeft, PanelRight, Pencil, Undo2 } from 'lucide-react';
 import { recentName, type Version, type VersionBy } from '@trove/core/types';
@@ -103,6 +104,7 @@ export function DocColumn() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <DocBody />
         {!inSource && <AnnotateBar />}
+        <ConnectAgents />
       </div>
       <DocFooter />
       <ConflictDialog />

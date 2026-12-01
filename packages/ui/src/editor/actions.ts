@@ -1,5 +1,6 @@
 // The editor's behaviour, ported from the old page's script: polling, opening, stepping, accepting,
 // drafts, edits and sending. Components call these; they read and write the store.
+import { openError } from '@/lib/openError';
 import type { ActivityResponse, BlockEdit, CommentKind, DocKind, Draft, DraftsResponse, FileResponse, FileRow, FilesResponse, GitInfo, MessageBody, Recent, SendBody, Settings, SourceInfo, UnsavedEdit, Version, VersionText } from '@trove/core/types';
 import { blocks, splice } from '@trove/core/anchor';
 import { toast } from 'sonner';
@@ -100,6 +101,18 @@ export function show(file: FileResponse) {
 }
 
 /** Open a file and bring its tree row into view, opening its folder if it was closed. */
+/** A new markdown file `name` in `dir` ('' is the root), opened. False when the server refused (it toasts why). */
+export async function createFile(ext: 'md' | 'mdx', name: string, dir: string) {
+  try {
+    const { path } = await api<{ path: string }>('create', { ext, name, dir });
+    await open(path);
+    return true;
+  } catch (e) {
+    toast.error(errText(e));
+    return false;
+  }
+}
+
 /** The file in the system's file manager, opened by the server. */
 export const showInFolder = (path: string) => api('reveal', { path }).catch((e: Error) => toast.error(e.message));
 
@@ -443,12 +456,12 @@ export async function loadRecents() {
 
 /** A recent in its own window as it was last opened: its file selected in its folder, else with its kind and scope. */
 export async function openRecent(r: Recent) {
-  await window.trove?.open(r.file ? { path: r.file } : { path: r.path, scope: r.scope, base: r.base, kind: r.kind }).catch((e) => toast(errText(e)));
+  await window.trove?.open(r.file ? { path: r.file } : { path: r.path, scope: r.scope, base: r.base, kind: r.kind }).catch(openError);
 }
 
 /** Another worktree is another root: a new window on the desktop, else a dialog with the command that serves it. */
 export async function openWorktree(path: string) {
-  if (window.trove) await window.trove.open({ path }).catch((e) => toast(errText(e)));
+  if (window.trove) await window.trove.open({ path }).catch(openError);
   else set({ serveRoot: path });
 }
 

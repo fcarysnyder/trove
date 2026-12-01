@@ -1,21 +1,25 @@
 import type { FileRow } from '@trove/core/types';
-import { ChevronRight, FileCode, FilePen, FileText, ListFilter, Lock, PanelLeftClose, Search, X } from 'lucide-react';
+import { ChevronRight, FileCode, FilePen, FileText, ListFilter, Lock, PanelLeftClose, Plus, Search, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { countKeys, FILTERS, isPendingOnly, markRange, matches, PENDING_OFF, toggleOff, type FilterKey } from '@/lib/filter';
 import { stateInfo, type Names } from '@/lib/status';
 import { dirOf, nameOf } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { acceptAll, createPr, open, prReady, reveal, setFilters, shown, togglePanel, visible } from './actions';
+import { acceptAll, createFile, createPr, open, prReady, reveal, setFilters, shown, togglePanel, visible } from './actions';
 import { Count, IconButton, nothingText } from './bits';
 import { DirMenu, PathMenu } from './PathMenu';
 import { StateIcons } from './StateIcon';
@@ -65,6 +69,7 @@ export function FilesColumn() {
           <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!source?.agentInfo?.connected} onClick={() => void createPr(n.agent)}>Create PR</Button>
         )}
         {!folder && <Filters off={off} />}
+        <NewFile />
         <IconButton side="bottom" label="Hide files" tip="Hide files ([)" onClick={() => togglePanel('files', true)}><PanelLeftClose /></IconButton>
       </div>
       <div className="shrink-0 px-2 pt-2">
@@ -105,6 +110,62 @@ export function FilesColumn() {
         </>}
       </div>
     </section>
+  );
+}
+
+/** Every folder the list has files in, with its parents; '' is the root. */
+const folderList = (files: FileRow[]) => {
+  const all = new Set(['']);
+  for (const f of files) for (let d = dirOf(f.path); d && d !== '/' && !all.has(d); d = dirOf(d)) all.add(d);
+  return [...all].sort();
+};
+
+/** + : a modal for the file's type (.md or .mdx), name and folder. */
+function NewFile() {
+  const [open, setOpen] = useState(false);
+  const [ext, setExt] = useState<'md' | 'mdx'>('md');
+  const [name, setName] = useState('untitled');
+  const [dir, setDir] = useState('');
+  const files = useStore((s) => s.files);
+  const root = useStore((s) => s.source?.root);
+  const show = () => { setName('untitled'); setDir(dirOf(get().current?.path ?? '')); setOpen(true); };
+  const submit = async () => { if (name.trim() && await createFile(ext, name, dir)) setOpen(false); };
+  return (
+    <>
+      <IconButton label="New file" tip="New markdown file" onClick={show}><Plus /></IconButton>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent aria-describedby={undefined} className="sm:max-w-sm">
+          <DialogTitle>New file</DialogTitle>
+          <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+            <ToggleGroup type="single" variant="outline" value={ext} aria-label="File type" className="w-full"
+              onValueChange={(v) => v && setExt(v as 'md' | 'mdx')}>
+              <ToggleGroupItem value="md" className="flex-1 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">.md</ToggleGroupItem>
+              <ToggleGroupItem value="mdx" className="flex-1 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">.mdx</ToggleGroupItem>
+            </ToggleGroup>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="new-name">Name</Label>
+              <InputGroup>
+                <InputGroupInput id="new-name" autoFocus value={name} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
+                <InputGroupAddon align="inline-end" className="text-muted-foreground">.{ext}</InputGroupAddon>
+              </InputGroup>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Folder</Label>
+              <Select value={dir || '.'} onValueChange={(v) => setDir(v === '.' ? '' : v)}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {folderList(files).map((d) => <SelectItem key={d || '.'} value={d || '.'}>{d || <>{nameOf(root ?? '') || '/'}<Badge variant="secondary" className="ml-2">root</Badge></>}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={!name.trim()}>Create</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

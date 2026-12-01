@@ -1,5 +1,6 @@
 import type { AgentTool, Anchor, BlockEdit, CommentKind, Draft, FileRow } from '@trove/core/types';
-import { ChevronDown, CircleAlert, MessageCircleQuestion, MessageSquare, Minus, PanelRightClose, Pencil, Square, SquareTerminal, Trash, Undo2 } from 'lucide-react';
+import { openError } from '@/lib/openError';
+import { ChevronDown, CircleAlert, MessageCircleQuestion, MessageSquare, Minus, PanelRightClose, Pencil, Square, SquareTerminal, Trash, Undo2, X } from 'lucide-react';
 import { Tabs } from 'radix-ui';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -15,7 +16,7 @@ import { load, save } from '@/lib/storage';
 import { nameOf, plural, reducedMotion, sendKey } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { loadActivity, loadAll, open, revertEdit, saveDrafts, send, sendable, setScope, togglePanel } from './actions';
-import { Count, IconButton, PathLabel, TAB, useElapsed } from './bits';
+import { Count, IconButton, InstallCommand, PathLabel, TAB, useElapsed } from './bits';
 import { get, set, useNames, useStore } from './store';
 import { showBlock, showPassage } from './doc/commands';
 import { ActivityFeed, modeLabel, ModeMenu, useMode, useUnread } from './Activity';
@@ -26,21 +27,22 @@ import { PathMenu } from './PathMenu';
 // Desktop only, and its own chunk: the plugin's page never loads xterm.
 const Terminal = lazy(() => import('./Terminal'));
 
-type Session = { tool: AgentTool; running: boolean };
+type Session = { tool: AgentTool; running: boolean; code: number | null };
 /** This window's agent terminal: the tool it runs and whether it still does. null before one starts, and in a browser. */
 function useSession() {
   const [session, setSession] = useState<Session | null>(null);
+  const read = () => void window.trove!.pty.state().then((s) => setSession(s && { tool: s.tool, running: s.exitCode === null, code: s.exitCode }));
   useEffect(() => {
     const pty = window.trove?.pty;
     if (!pty) return;
-    const read = () => void pty.state().then((s) => setSession(s && { tool: s.tool, running: s.exitCode === null }));
     read();
     let live = false; // a session's first output: it started
     const offData = pty.onData(() => { if (!live) { live = true; read(); } });
-    const offExit = pty.onExit(() => { live = false; setSession((s) => s && { ...s, running: false }); });
+    const offExit = pty.onExit((code) => { live = false; setSession((s) => s && { ...s, running: false, code }); });
     return () => { offData(); offExit(); };
   }, []);
-  return session;
+  const close = () => void window.trove!.pty.close().then(() => { set({ drawer: false }); read(); });
+  return [session, close] as const;
 }
 
 /** What the agent waits on the user for that needs them now: a permission prompt, a question or a sign-in (POST /api/signal). */
@@ -76,7 +78,7 @@ export function ChangesColumn() {
   };
 
   const [tab, setTab] = useState(() => load('agent-tab', 'history'));
-  const session = useSession();
+  const [session, closeSession] = useSession();
   const split = useRef<HTMLDivElement>(null);
   // Send all's handoff: the staged rows stack into one, then the new turn lands in Activity.
   const handoff = async () => {
@@ -152,7 +154,7 @@ export function ChangesColumn() {
           <Tabs.Content value="changes" className="min-h-0 flex-1"><ScrollArea className="h-full">{body}</ScrollArea></Tabs.Content>
           <Tabs.Content value="history" className="min-h-0 flex-1"><ActivityFeed /></Tabs.Content>
         </Tabs.Root>
-        {session && <AgentTerminal session={session} split={split} />}
+        {session && <AgentTerminal session={session} split={split} onClose={closeSession} />}
       </div>
       <div className="flex min-h-12 shrink-0 items-center gap-2 border-t pr-4 pl-2.5">
         <AgentStatus session={session} />
@@ -211,7 +213,7 @@ function AgentStatus({ session }: { session: Session | null }) {
   useEffect(() => { void bridge?.terminals().then((t) => setApp(t.current === 'Trove' ? null : t.current), () => {}); }, [needs]);
   const outside = needs && !running ? app : null;
   const start = (tool: AgentTool) => {
-    if (source) bridge!.open({ path: source.root, agent: tool, kind: source.kind }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e)));
+    if (source) bridge!.open({ path: source.root, agent: tool, kind: source.kind }).catch(openError);
   };
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
@@ -240,7 +242,7 @@ function AgentStatus({ session }: { session: Session | null }) {
 
 
 /** The agent's terminal, the lower part of the Agent column: shown and hidden with ⌘J, its top edge dragged to resize. */
-function AgentTerminal({ session, split }: { session: Session; split: React.RefObject<HTMLDivElement | null> }) {
+function AgentTerminal({ session, split, onClose }: { session: Session; split: React.RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const open = useStore((s) => s.drawer);
   const needs = useNeedsYou();
   const info = useStore((s) => s.source?.agentInfo);
@@ -257,6 +259,9 @@ function AgentTerminal({ session, split }: { session: Session; split: React.RefO
     auto.current = true;
     set({ drawer: true });
   }, [needs, info?.since, session.running]);
+  // 127: the shell did not find the tool. Open on it, so the install command is in view.
+  const missing = session.code === 127;
+  useEffect(() => { if (missing) set({ drawer: true }); }, [missing]);
   useEffect(() => {
     if (open) requestAnimationFrame(() => panel.current?.querySelector('textarea')?.focus());
   }, [open]);
@@ -298,9 +303,12 @@ function AgentTerminal({ session, split }: { session: Session; split: React.RefO
           {running
             ? <Button variant="outline" size="xs" className="text-destructive hover:text-destructive" onClick={() => void window.trove!.pty.kill()}><Square className="fill-current" />Stop</Button>
             : <Button variant="outline" size="xs" onClick={restart}>Start</Button>}
-          <IconButton side="bottom" label="Hide terminal" tip={`Hide terminal (⌘J): ${name} keeps running`} onClick={hide}><Minus /></IconButton>
+          {running
+            ? <IconButton side="bottom" label="Hide terminal" tip={`Hide terminal (⌘J): ${name} keeps running`} onClick={hide}><Minus /></IconButton>
+            : <IconButton side="bottom" label="Close terminal" onClick={onClose}><X /></IconButton>}
         </span>
       </div>
+      {missing && <div className="border-b px-3 py-2"><InstallCommand tool={session.tool} /></div>}
       <div className="min-h-0 flex-1">
         <Suspense fallback={null}><Terminal header={null} onInput={typed} /></Suspense>
       </div>

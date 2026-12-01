@@ -145,6 +145,11 @@ export interface AgentInfo { id: AgentId; label: string; connected: boolean; at:
 /** The label an agent gets when attach names none. */
 export const AGENT_LABELS: Record<AgentId, string> = { claude: 'Claude', codex: 'Codex', other: 'the agent' };
 
+/** The shell command that installs each tool, shown where it is missing. */
+export const INSTALL_COMMANDS: Record<AgentTool, string> = {
+  claude: 'curl -fsSL https://claude.ai/install.sh | bash',
+  codex: 'npm install -g @openai/codex',
+};
 /** The one-line prompt that starts an agent session attached to the server on `port`. */
 export const attachPrompt = (port: number | string) =>
   `Start the markdown-editor skill attached to the Trove server already running on port ${port}: run its attach command instead of serve, stream the events log it prints, and handle batches as the skill says.`;
@@ -157,8 +162,27 @@ const MODE_FLAGS: Record<AgentTool, Record<AgentMode, string>> = {
   codex: { ask: '-a untrusted', auto: '-a on-failure -s workspace-write', bypass: '--dangerously-bypass-approvals-and-sandbox' },
 };
 /** `flags`: more of the tool's own flags, after the mode's (the desktop's `--session-id` / `--resume`). */
-export const attachCommand = (tool: AgentTool, root: string, port: number | string, exec = false, mode: AgentMode = 'bypass', flags = '') =>
-  `cd '${root.replaceAll("'", "'\\''")}' && ${exec ? 'exec ' : ''}${tool} ${MODE_FLAGS[tool][mode]}${flags ? ` ${flags}` : ''} "${attachPrompt(port)}"`;
+const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+/**
+ * `plugin`: the Trove plugin the desktop app carries, so nothing has to be installed. Claude Code loads it for the
+ * session (over an installed copy of the same name); Codex has no flag for that, so its prompt points at the files.
+ */
+export function attachCommand(tool: AgentTool, root: string, port: number | string, exec = false, mode: AgentMode = 'bypass', flags = '', plugin?: string) {
+  const all = [MODE_FLAGS[tool][mode], flags, plugin && tool === 'claude' ? `--plugin-dir ${quote(plugin)}` : ''].filter(Boolean).join(' ');
+  const prompt = plugin && tool === 'codex'
+    ? quote(`Read ${plugin}/skills/markdown-editor/SKILL.md and follow it, attached to the Trove server already running on port ${port}: run its attach command with --agent codex instead of serve, stream the events log it prints, and handle batches as it says. Wherever it says \${CLAUDE_PLUGIN_ROOT}, use ${plugin}.`)
+    : `"${attachPrompt(port)}"`;
+  return `cd ${quote(root)} && ${exec ? 'exec ' : ''}${tool} ${all} ${prompt}`;
+}
+
+/** The commands that add Trove's marketplace and install its plugin with each tool's own CLI. */
+export const PLUGIN_COMMANDS: Record<AgentTool, string> = {
+  claude: 'claude plugin marketplace add fcarysnyder/trove; claude plugin install trove@trove',
+  codex: 'codex plugin marketplace add fcarysnyder/trove; codex plugin add trove@trove',
+};
+
+/** Where an agent stands with Trove's plugin in the user's own sessions: no CLI, a Codex too old for plugins, not installed, installed. */
+export type AgentSetup = 'missing' | 'old' | 'plugin' | 'ready';
 
 /** A repository's main working tree: the first entry of `git worktree list`. */
 export interface RepoRef { root: string; name: string }
@@ -365,6 +389,10 @@ export interface TroveBridge {
   pin(path: string, pinned: boolean): Promise<void>;
   /** Which agent CLIs are on the user's login-shell PATH. */
   tools(): Promise<Record<AgentTool, boolean>>;
+  /** Each agent's setup, asked of its CLI. */
+  agents(): Promise<Record<AgentTool, AgentSetup>>;
+  /** Add Trove's marketplace and install its plugin with `tool`'s own CLI. Rejects with the CLI's message. */
+  installPlugin(tool: AgentTool): Promise<void>;
   /** 'Trove' and the terminal apps installed, and where agents start (the app setting, else Trove). */
   terminals(): Promise<{ installed: TerminalApp[]; current: TerminalApp }>;
   /** Start agents in `t` from now on, in every window. Rejects when it is not installed. */
@@ -409,6 +437,8 @@ export interface TroveBridge {
     write(data: string): void;
     resize(cols: number, rows: number): void;
     kill(): Promise<void>;
+    /** Discard an exited session, so the terminal goes away. Nothing while one runs. */
+    close(): Promise<void>;
     /** The session, running or exited (`exitCode` set), with the tail of its output to replay; null before any. */
     state(): Promise<{ tool: AgentTool; tail: string; exitCode: number | null } | null>;
     onData(cb: (data: string) => void): () => void;
