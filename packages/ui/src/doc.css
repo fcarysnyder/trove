@@ -11,7 +11,6 @@
 .md .marker { position: absolute; top: 0; left: calc(100% + 4px); }
 @container (max-width: 520px) {
   .md { padding: 0 16px; }
-  .doc-frame { width: calc(100% - 32px) !important; margin: 0 16px !important; }
   .md .edit-btn { left: auto; right: 2px; top: 2px; background: var(--card); }
   .md .marker { display: none; }
 }

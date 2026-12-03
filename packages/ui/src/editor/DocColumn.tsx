@@ -1,7 +1,7 @@
 import { findAnchor, type AnchorHit } from '@trove/core/anchor';
 import { ConnectAgents } from './ConnectAgents';
 import type { DiffOp } from '@trove/core/anchor';
-import { GitBranch, MessageSquare, PanelLeft, PanelRight, Pencil, Undo2 } from 'lucide-react';
+import { GitBranch, Laptop, MessageSquare, PanelLeft, PanelRight, Pencil, Scaling, Smartphone, Undo2 } from 'lucide-react';
 import { recentName, type Version, type VersionBy } from '@trove/core/types';
 import { Fragment, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +21,8 @@ import { AnnotateBar, AnnotateLayer, commitMark } from './Annotate';
 import { accept, closeView, compare, discard, entry, focusComment, loadRecents, nextPending, openRecent, openWorktree, pickVersion, post, reject, restore, restoreVersion, revertAll, saveFile, setShowNew, skip, togglePanel, unsavedBlocks, versionsOf } from './actions';
 import { Count, IconButton, nothingText, PathLabel } from './bits';
 import { Icon, StateIcons } from './StateIcon';
-import { get, set, useFolder, useNames, useStore } from './store';
+import { DEVICES, get, set, useFolder, useNames, useStore, type Device, type Size } from './store';
+import { save } from '@/lib/storage';
 import { editBlock, onSelect } from './doc/commands';
 import { elementHit, wireFrame } from './doc/annotate';
 import { blockEl, bodyOf, showsSource, SOURCE_LIMIT } from './doc/dom';
@@ -79,6 +80,7 @@ export function DocColumn() {
             )}
           </ToggleGroup>
         )}
+        {current?.kind === 'html' && !inSource && <DevicePicker />}
         <Tooltip>
           <TooltipTrigger asChild>
             <span className="inline-flex items-center gap-2">
@@ -169,6 +171,99 @@ function Nothing() {
   );
 }
 
+const DEVICE_TOOLS: [Device, string, typeof Smartphone][] = [['phone', 'Phone', Smartphone], ['desktop', 'Desktop', Laptop], ['responsive', 'Responsive', Scaling]];
+
+/** The size an HTML preview renders at. */
+function DevicePicker() {
+  const device = useStore((s) => s.device);
+  const free = useStore((s) => s.responsive);
+  const custom = free.w || free.h ? ` · ${free.w ?? 'fill'} × ${free.h ?? 'auto'}` : '';
+  return (
+    <ToggleGroup type="single" size="sm" variant="outline" spacing={0} value={device} aria-label="Preview size"
+      onValueChange={(v) => { if (v) { set({ device: v as Device }); save('device', v); } }}>
+      {DEVICE_TOOLS.map(([d, label, Icon]) => (
+        <Tooltip key={d}>
+          <TooltipTrigger asChild><ToggleGroupItem value={d} aria-label={label} className={VIEW_TAB}><Icon /></ToggleGroupItem></TooltipTrigger>
+          <TooltipContent side="bottom">{label}{d === 'responsive' && custom}</TooltipContent>
+        </Tooltip>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+const MIN = { w: 240, h: 200 };
+
+/**
+ * The HTML preview at the picked size. Phone and Desktop are a fixed viewport, shrunk to fit the column; Responsive
+ * fills the column as tall as its page until its right or bottom edge is dragged (double-click an edge to reset).
+ * Inside, the frame and its annotate layer share one coordinate space, so the scale needs no translating there.
+ */
+function Viewport({ hidden, contentH, children }: { hidden: boolean; contentH: number; children: React.ReactNode }) {
+  const device = useStore((s) => s.device);
+  const picking = useStore((s) => s.tool === 'pointer' && !s.editing);
+  const shell = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [avail, setAvail] = useState(0);
+  const [gap, setGap] = useState(48); // each side; 16 in a narrow column
+  const free = useStore((s) => s.responsive);
+  const setFree = (next: Size) => set({ responsive: next });
+  const [dragging, setDragging] = useState(false);
+  useLayoutEffect(() => {
+    const el = shell.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { const g = el.clientWidth <= 520 ? 16 : 48; setGap(g); setAvail(Math.max(0, el.clientWidth - 2 * g)); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fixed = device === 'responsive' ? null : DEVICES[device];
+  const w = fixed?.w ?? (free.w && avail ? Math.min(free.w, avail) : free.w);
+  const h = fixed?.h ?? free.h;
+  const k = fixed && avail ? Math.min(1, avail / fixed.w) : 1;
+  const tall = h ?? Math.max(contentH, Math.round(innerHeight * 0.6)); // at least 60vh, as tall as the page
+  const drag = (axis: 'x' | 'y' | 'xy') => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !box.current) return;
+    e.preventDefault();
+    const el = e.currentTarget, r = box.current.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+    el.setPointerCapture(e.pointerId);
+    setDragging(true);
+    let next = free;
+    const move = (m: PointerEvent) => {
+      // Centred, like a browser's device mode: the right edge moves both sides.
+      next = {
+        w: axis === 'y' ? next.w : Math.round(Math.min(avail, Math.max(MIN.w, r.width + 2 * (m.clientX - x0)))),
+        h: axis === 'x' ? next.h : Math.round(Math.max(MIN.h, r.height + m.clientY - y0)),
+      };
+      setFree(next);
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setDragging(false); save('responsive-size', next); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  };
+  const reset = () => { setFree({ w: null, h: null }); save('responsive-size', { w: null, h: null }); };
+  const handle = 'absolute z-10 rounded-full bg-border hover:bg-ring/60 touch-none';
+  return (
+    <div ref={shell} className="relative" hidden={hidden}>
+      {w != null && <div className="mb-2 text-center text-xs text-muted-foreground tabular-nums">{w} × {tall}{k < 1 && ` · ${Math.round(k * 100)}%`}</div>}
+      <div ref={box} className={cn('relative', w != null && 'mx-auto', dragging && '[&_iframe]:pointer-events-none select-none')}
+        style={{ width: w == null ? undefined : w * k, height: tall * k, ...(w == null && { marginInline: gap }) }}>
+        <div className={cn('relative size-full origin-top-left', w != null && 'rounded-lg ring-1 ring-border')}
+          style={k < 1 ? { width: w!, height: tall, transform: `scale(${k})` } : undefined}>
+          {children}
+        </div>
+        {device === 'responsive' && <>
+          <div title="Drag to resize, double-click to reset" onPointerDown={drag('x')} onDoubleClick={reset} className={cn(handle, 'top-1/2 -right-3 h-10 w-1.5 -translate-y-1/2 cursor-ew-resize')} />
+          <div title="Drag to resize, double-click to reset" onPointerDown={drag('y')} onDoubleClick={reset} className={cn(handle, '-bottom-3 left-1/2 h-1.5 w-10 -translate-x-1/2 cursor-ns-resize')} />
+          <div title="Drag to resize, double-click to reset" onPointerDown={drag('xy')} onDoubleClick={reset} className={cn(handle, '-right-3 -bottom-3 size-2.5 cursor-nwse-resize')} />
+        </>}
+      </div>
+      {picking && (
+        <div role="status" className="mt-5 flex justify-center">
+          <span className="rounded-md border bg-popover px-2 py-1 text-xs text-muted-foreground shadow-sm"><Kbd>⇧</Kbd> Shift + click to select multiple items</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface Card { target: Element; label: string; ops: DiffOp[]; kind: string; mineN?: Set<number>; y: number }
 
 const VIEW_TAB = 'data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground';
@@ -184,6 +279,7 @@ function DocView() {
   const md = useRef<HTMLDivElement>(null);
   const marks = useRef<Marks | null>(null);
   const [frameLoads, setFrameLoads] = useState(0); // the HTML frame's text is measurable once it has loaded
+  const [contentH, setContentH] = useState(0); // the page's own height, for a preview as tall as its content
   const [card, setCard] = useState<Card | null>(null);
   const view = useStore((s) => s.view);
   const buf = useStore((s) => s.unsaved[current.path]);
@@ -294,10 +390,10 @@ function DocView() {
   const goneBar = (i: number) => gone.has(i) && <div className="gone" data-text={gone.get(i)} />;
 
   const preview = framed && (
-      <div className="relative" hidden={!frame}>
+      <Viewport hidden={!frame} contentH={contentH}>
         <iframe
           key={current.hash}
-          className={cn('doc-frame mx-12 block min-h-[60vh] w-[calc(100%-96px)] rounded-lg border-0', loaded !== current.hash && 'invisible')}
+          className={cn('doc-frame block size-full rounded-lg border-0', loaded !== current.hash && 'invisible')}
           sandbox="allow-same-origin allow-scripts"
           title="Rendered file"
           {...(buf || view ? { srcDoc: withBase(current.text, current.path) } : { src: rawUrl(current.path) })}
@@ -313,14 +409,14 @@ function DocView() {
             doc.addEventListener('keydown', onKey);
             doc.addEventListener('dblclick', () => editBlock(null));
             wireFrame(doc, commitMark);
-            e.currentTarget.style.height = `${doc.documentElement.scrollHeight}px`;
+            setContentH(doc.documentElement.scrollHeight);
             setLoaded(current.hash);
             setFrameLoads((k) => k + 1);
           }}
         />
         <AnnotateLayer loads={frameLoads} />
         {frame && card && <DiffCard card={card} />}
-      </div>
+      </Viewport>
   );
 
   return (

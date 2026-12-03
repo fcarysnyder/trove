@@ -21,7 +21,6 @@ import { get, set, useNames, useStore } from './store';
 import { showBlock, showPassage } from './doc/commands';
 import { ActivityFeed, modeLabel, ModeMenu, useMode, useUnread } from './Activity';
 import { turnsOf } from './turns';
-import { Notice } from './TopBar';
 import { PathMenu } from './PathMenu';
 
 // Desktop only, and its own chunk: the plugin's page never loads xterm.
@@ -125,7 +124,6 @@ export function ChangesColumn() {
     <section aria-label="Agent" className="flex h-full min-w-0 flex-col">
       <div className="flex min-h-11 shrink-0 items-center gap-2 border-b pr-2 pl-4">
         <span className="font-semibold text-foreground">Agent</span>
-        <Notice />
         {tab === 'changes' && <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className="ml-auto gap-1 text-muted-foreground" aria-label={`Showing ${scope === 'file' ? 'this file' : 'all files'}`}>

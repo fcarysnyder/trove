@@ -6,7 +6,7 @@ import { IconButton } from './bits';
 import { NoteField } from './ChangesColumn';
 import { set, useNames, useStore } from './store';
 import { pickAction } from './doc/commands';
-import { frameEl, nodeEl } from './doc/dom';
+import { frameEl, frameScale, nodeEl } from './doc/dom';
 
 /**
  * A Popover anchor at `range`, in this window's coordinates even when the range is in the HTML frame.
@@ -18,8 +18,8 @@ export function rangeAnchor(range: Range) {
     current: {
       getBoundingClientRect() {
         const r = range.getBoundingClientRect();
-        const off = frame?.getBoundingClientRect();
-        return off ? new DOMRect(r.x + off.x, r.y + off.y, r.width, r.height) : r;
+        const off = frame?.getBoundingClientRect(), k = frameScale(frame);
+        return off ? new DOMRect(r.x * k + off.x, r.y * k + off.y, r.width * k, r.height * k) : r;
       },
       contextElement: frame ?? nodeEl(range.startContainer) ?? undefined,
     },

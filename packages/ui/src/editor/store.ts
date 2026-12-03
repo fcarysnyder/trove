@@ -9,6 +9,12 @@ import { normalizeOff, type FilterKey } from '@/lib/filter';
 import { names, type Names } from '@/lib/status';
 import type { Mark, Pt, Tool } from './doc/annotate';
 
+/** Phone: an iPhone 16 (393×852). Desktop: a 14" MacBook Pro (1512×982). Responsive: the column, or the size dragged. */
+export type Device = 'phone' | 'desktop' | 'responsive';
+/** A Responsive preview's size; null: the column's width, the page's own height. */
+export type Size = { w: number | null; h: number | null };
+export const DEVICES = { phone: { w: 393, h: 852 }, desktop: { w: 1512, h: 982 } } as const;
+
 export interface Editing {
   index: number | null; // null: the whole file (HTML, plain text)
   hash: string; // the file's hash when editing started; Save sends it
@@ -57,6 +63,8 @@ export interface State {
   scope: 'file' | 'all';
   showNew: boolean;
   htmlView: 'preview' | 'source'; // an HTML file shows rendered or as text
+  device: Device; // the size an HTML preview renders at (persisted)
+  responsive: Size; // Responsive's dragged size (persisted)
   drawer: boolean; // the agent's terminal drawer is open (desktop)
   later: boolean; // the Connect your agents card was put away (this window)
   setup: boolean; // the Connect your agent dialog is open
@@ -106,6 +114,8 @@ let state: State = {
   scope: load<'file' | 'all'>('scope', 'file') === 'all' ? 'all' : 'file',
   showNew: load<boolean | null>('show-new', null) ?? true,
   htmlView: 'preview',
+  device: load<Device>('device', 'responsive'),
+  responsive: load<Size>('responsive-size', { w: null, h: null }),
   drawer: false,
   later: false,
   setup: false,

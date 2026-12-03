@@ -9,6 +9,27 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+Activity now tells you when the agent is waiting on you: its questions, the command it wants permission to run, and its replies show as the latest event, one click from the agent's chat. HTML previews can show your page at phone, laptop or any size you drag, and you can box part of a page to comment on it.
+
+### Added
+
+- When the agent asks you something, needs permission or replies, Activity shows it as the latest event with Answer in chat (or Open in chat), which opens the agent's terminal (so does clicking anywhere on the event). When the agent asks several questions at once the event lists them all, and a permission request shows the command it wants to run.
+- HTML previews have a Box tool (R) for dragging a rectangle around part of the page, beside the Lasso (L).
+- HTML previews render at Phone (iPhone, 393×852), Desktop (14" MacBook, 1512×982) or Responsive size; drag a Responsive preview's right or bottom edge to resize it.
+
+### Changed
+
+- The "Replied" and "Question" chip in the Agent header is gone; what it showed is in Activity.
+- A turn's status (Working, Has a question, Interrupted…) comes first on its time and steps line, and a turn waiting on you keeps a plain icon.
+- Activity follows new events as they arrive and shows a button to jump back to the latest once you scroll up; a turn's steps and the comments it was sent read as a list.
+- In the HTML toolbar, using the page has the arrow icon, Select element is a pencil (with a Shift + click hint while it's on), and Circle is now Lasso.
+
+### Removed
+
+- The comments button in the HTML toolbar; the Agent column shows the count.
+
 ## [0.10.0] - 2026-12-01
 
 Trove's desktop app now works on first run: it bundles its plugin and helps you connect Claude Code or Codex, and you can create markdown files from the Files column.

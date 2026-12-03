@@ -2,33 +2,34 @@
 // frame (hover and pick outlines, circles, each comment's numbered badges) and the note card. The frame
 // logic is in doc/annotate.ts; a mark is added as an ordinary Draft.
 import type { CommentKind } from '@trove/core/types';
-import { ArrowUp, CircleDashed, GripHorizontal, GripVertical, Maximize2, MessageCircleQuestion, MessageSquare, Minimize2, MousePointer2, TextCursor, Wrench, X } from 'lucide-react';
+import { ArrowUp, GripHorizontal, GripVertical, Lasso, Maximize2, MessageCircleQuestion, MessageSquare, Minimize2, MousePointer2, Pencil, SquareDashed, Wrench, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { load, save } from '@/lib/storage';
-import { plural, sendKey } from '@/lib/text';
+import { sendKey } from '@/lib/text';
 import { addComment, focusComment, togglePanel } from './actions';
-import { Count, IconButton } from './bits';
+import { IconButton } from './bits';
 import { get, set, useNames, useStore } from './store';
-import { bounds, canMark, cardField, dropMark, elementAnchor, resolve, setTool, smoothPath, describe, clip, focusCard, type Pt, type Tool } from './doc/annotate';
-import { frameEl } from './doc/dom';
+import { bounds, canMark, cardField, corners, dropMark, elementAnchor, polyPath, resolve, setTool, smoothPath, describe, clip, focusCard, type Pt, type Tool } from './doc/annotate';
+import { frameEl, frameScale } from './doc/dom';
 
 /** Add the pending mark as a comment with this note; the card closes. */
 export function commitMark(note: string) {
   const { mark, markKind } = get();
   const els = mark?.els.filter((el) => el.isConnected) ?? [];
   if (!note || !els.length) return;
-  addComment(note, { kind: markKind, anchor: elementAnchor(els, mark!.shape) });
+  addComment(note, { kind: markKind, anchor: elementAnchor(els, mark!.shape, mark!.box) });
   dropMark();
 }
 
 const TOOLS = [
-  ['text', 'Select text', 'T', TextCursor],
-  ['pointer', 'Pointer', 'V', MousePointer2],
-  ['loop', 'Circle', 'O', CircleDashed],
+  ['text', 'Use the page', 'T', MousePointer2],
+  ['pointer', 'Select element', 'V', Pencil],
+  ['box', 'Box', 'R', SquareDashed],
+  ['loop', 'Lasso', 'L', Lasso],
 ] as const;
 
 /** `edge`: dropped at the view's top or bottom, it lies flat along that edge. */
@@ -41,7 +42,6 @@ const EDGE = 48; // px from the view's top or bottom where the pointer lays it f
  */
 export function AnnotateBar() {
   const html = useStore((s) => s.current?.kind === 'html');
-  const count = useStore((s) => s.current?.drafts.length ?? 0);
   const can = useStore(canMark);
   const focus = useStore((s) => s.hidden.files && s.hidden.changes);
   const tool = useStore((s) => s.tool);
@@ -105,9 +105,6 @@ export function AnnotateBar() {
           onClick={() => setTool(active === t ? 'text' : t)}><Icon /></IconButton>
       ))}
       <Separator orientation={flat ? 'vertical' : 'horizontal'} className="m-0.5 data-horizontal:w-5 data-vertical:h-5 data-vertical:self-center" />
-      <IconButton label={plural(count, 'comment')} side={side} className="relative" onClick={() => togglePanel('changes', false)}>
-        <MessageSquare />{count > 0 && <Count n={count} className="absolute -top-1 -right-1" />}
-      </IconButton>
       <IconButton label={focus ? 'Show files and agent' : 'Hide files and agent'} side={side} aria-pressed={focus} className="aria-pressed:bg-muted aria-pressed:text-foreground"
         onClick={() => { togglePanel('files', !focus); togglePanel('changes', !focus); }}>
         {focus ? <Minimize2 /> : <Maximize2 />}
@@ -167,7 +164,10 @@ export function AnnotateLayer({ loads }: { loads: number }) {
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   };
   // Smoothed, so a hand-drawn circle reads as a circle rather than a jagged lasso.
-  const path = (pts: Pt[], closed = true) => smoothPath(pts.map(([x, y]) => [x - win.scrollX, y - win.scrollY]), closed);
+  const path = (pts: Pt[], closed = true, box = false) => {
+    const p = pts.map(([x, y]): Pt => [x - win.scrollX, y - win.scrollY]);
+    return box ? polyPath(p) : smoothPath(p, closed);
+  };
   const comments = (drafts ?? []).map((c, k) => ({ k, c, els: (c.anchor.targets ?? []).map((t) => resolve(doc, t)).filter((el): el is Element => !!el) }));
   const stacked = new Map<Element, number>(); // a second comment on the same element puts its badge beside the first
   const badges = comments.flatMap(({ k, els }) => els.map((el) => {
@@ -185,9 +185,11 @@ export function AnnotateLayer({ loads }: { loads: number }) {
       style={{ left: frame.offsetLeft, top: frame.offsetTop, width: frame.offsetWidth, height: frame.offsetHeight }}>
       {/* Clipped to the frame: a circle is stored where it was drawn, and the page may have reflowed since. */}
       <svg className="absolute inset-0 size-full overflow-hidden">
-        {comments.map(({ k, c }) => c.anchor.shape && <path key={k} d={path(c.anchor.shape.points)} className="fill-none stroke-dirty opacity-40" strokeWidth={1.5} strokeDasharray="4 3" />)}
-        {mark?.shape && <path d={path(mark.shape)} className="fill-ring/10 stroke-ring" strokeWidth={1.5} />}
-        {drawing && <path d={path(drawing, false)} className="fill-none stroke-ring" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />}
+        {comments.map(({ k, c }) => c.anchor.shape && <path key={k} d={path(c.anchor.shape.points, true, c.anchor.shape.kind === 'box')} className="fill-none stroke-dirty opacity-40" strokeWidth={1.5} strokeDasharray="4 3" />)}
+        {mark?.shape && <path d={path(mark.shape, true, mark.box)} className="fill-ring/10 stroke-ring" strokeWidth={1.5} />}
+        {drawing && (tool === 'box'
+          ? <path d={path(corners(drawing), true, true)} className="fill-ring/10 stroke-ring" strokeWidth={1.5} />
+          : <path d={path(drawing, false)} className="fill-none stroke-ring" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />)}
       </svg>
       {shown != null && outline(comments.find((x) => x.k === shown)?.els ?? [], 'outline-2 outline-dirty', 's')}
       {flashed && outline(flashed.els, 'flash outline-offset-2', `f${flash.at}`)}
@@ -210,13 +212,13 @@ function markRect(): DOMRect {
   const m = get().mark, f = frameEl(), win = f?.contentWindow;
   const view = f?.closest('#doc')?.getBoundingClientRect(); // the scroller; the column's panel has id doc too
   if (!m || !f || !win || !view) return new DOMRect();
-  const off = f.getBoundingClientRect();
+  const off = f.getBoundingClientRect(), k = frameScale(f);
   const b = m.shape
     ? (({ left, top, right, bottom }) => ({ left: left - win.scrollX, top: top - win.scrollY, right: right - win.scrollX, bottom: bottom - win.scrollY }))(bounds(m.shape))
     : bounds(m.els.filter((el) => el.isConnected).flatMap((el) => { const r = el.getBoundingClientRect(); return [[r.left, r.top], [r.right, r.bottom]] as Pt[]; }));
-  const left = b.left + off.left, right = b.right + off.left;
-  const top = Math.max(b.top + off.top, view.top), bottom = Math.min(b.bottom + off.top, view.bottom);
-  if (bottom <= top) return new DOMRect(left, b.top + off.top, right - left, b.bottom - b.top); // scrolled away
+  const left = b.left * k + off.left, right = b.right * k + off.left;
+  const top = Math.max(b.top * k + off.top, view.top), bottom = Math.min(b.bottom * k + off.top, view.bottom);
+  if (bottom <= top) return new DOMRect(left, b.top * k + off.top, right - left, (b.bottom - b.top) * k); // scrolled away
   // Taller than half the view: point at its visible top, so the card opens over it rather than off screen.
   return new DOMRect(left, top, right - left, bottom - top > view.height / 2 ? 0 : bottom - top);
 }
