@@ -9,9 +9,13 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+Activity now tells you when the agent is waiting on you: its questions, the command it wants permission to run, and its replies show as the latest event, one click from the agent's chat. HTML previews can show your page at phone, laptop or any size you drag, and you can box part of a page to comment on it.
+
 ### Added
 
-- When the agent asks you something, needs permission or replies, Activity shows it as the latest event with Answer in chat (or Open in chat), which opens the agent's terminal; clicking anywhere on the event does the same, when the agent asks several questions at once, the event lists them all, and a permission request shows the command it wants to run.
+- When the agent asks you something, needs permission or replies, Activity shows it as the latest event with Answer in chat (or Open in chat), which opens the agent's terminal (so does clicking anywhere on the event). When the agent asks several questions at once the event lists them all, and a permission request shows the command it wants to run.
 - HTML previews have a Box tool (R) for dragging a rectangle around part of the page, beside the Lasso (L).
 - HTML previews render at Phone (iPhone, 393×852), Desktop (14" MacBook, 1512×982) or Responsive size; drag a Responsive preview's right or bottom edge to resize it.
 
