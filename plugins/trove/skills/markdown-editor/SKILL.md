@@ -135,13 +135,15 @@ what you did; that sentence is what the user sees when the turn is collapsed.
 
 ## HTML comments
 
-On an HTML file the page has a toolbar with three tools: Select text (T, the comments above),
-Pointer (V: click an element, shift-click to add or remove more) and Circle (O: circle part of the
-page freehand). A Pointer or Circle comment's `anchor` also carries:
+On an HTML file the page has a toolbar with four tools: Use the page (T, selecting text gives the
+comments above), Select element (V: click an element, shift-click to add or remove more), Box (R:
+drag a rectangle) and Lasso (L: circle part of the page freehand). A comment from the last three
+has an `anchor` that also carries:
 
 - `targets`: the elements, in pick order, each `{selector, tag, id?, classes?, testIds?, text?,
   html}`; several targets are one request about all of them.
-- `shape` (Circle only): `{kind: 'loop', points}`, the outline drawn, in the page's coordinates.
+- `shape` (Box or Lasso only): `{kind: 'box' | 'loop', points}`, the outline drawn (a box's four
+  corners), in the page's coordinates.
 
 For these, `quote` names the targets, `raw` is the first target's `html`, `prefix` and `suffix`
 are empty. **Before changing any HTML file, follow the `html-prototype` skill**: read how the file

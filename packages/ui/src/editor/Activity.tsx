@@ -2,19 +2,23 @@
 // this shows what each turn did. A row opens to the comments it was sent, its steps and its full result.
 import { AGENT_MODES, type Activity, type AgentMode, type Batch } from '@trove/core/types';
 import { marked } from '@trove/core/marked';
-import { AtSign, Bot, LogIn, Check, ChevronRight, FilePen, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
+import { AtSign, Bot, LogIn, Check, ChevronRight, FilePen, ShieldQuestion, X, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { ScrollArea } from '@/components/ui/scroll-area';
+import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought';
+import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/components/ai-elements/confirmation';
+import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from '@/components/ai-elements/conversation';
+import { QueueItem, QueueItemContent, QueueItemDescription, QueueItemIndicator, QueueList } from '@/components/ai-elements/queue';
+import { Shimmer } from '@/components/ai-elements/shimmer';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { load, save } from '@/lib/storage';
 import { ago, nameOf } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { reveal, showEdits } from './actions';
-import { useElapsed } from './bits';
+import { dismissQuestion, reveal, showEdits } from './actions';
+import { IconButton, useElapsed } from './bits';
 import { set, useNames, useStore } from './store';
 import { firstLine, turnsOf, type Divider, type Source, type Step, type Turn } from './turns';
 
@@ -73,33 +77,42 @@ function StepRow({ s, live }: { s: Step; live?: boolean }) {
   const Icon = ICONS[s.tool] ?? Wrench;
   const file = files.find((f) => f.path === s.text || f.path.endsWith(`/${s.text}`));
   const mcp = /^mcp__(.+?)__(.+)$/.exec(s.tool);
-  const label = mcp && !s.text ? mcp[1]! : s.text.includes('/') && (file || ICONS[s.tool] === FilePen || s.tool === 'Read') ? nameOf(s.text) : s.text;
-  const body = <><span className="shrink-0 font-medium text-foreground">{mcp ? mcp[2]!.replaceAll('_', ' ') : VERBS[s.tool] ?? s.tool}</span><span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{label}</span></>;
-  return (
-    <li className={cn('flex min-h-6 items-center gap-2 text-xs', s.agent && 'pl-4')}>
-      {live ? <Spinner className="size-3.5 shrink-0 text-primary" /> : <Icon className={cn('size-3.5 shrink-0', s.failed ? 'text-destructive' : 'text-muted-foreground')} aria-hidden />}
+  const named = mcp && !s.text ? mcp[1]! : s.text.includes('/') && (file || ICONS[s.tool] === FilePen || s.tool === 'Read') ? nameOf(s.text) : s.text;
+  const body = <><span className="shrink-0 font-medium text-foreground">{mcp ? mcp[2]!.replaceAll('_', ' ') : VERBS[s.tool] ?? s.tool}</span><span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{named}</span></>;
+  const label = (
+    <span className="flex min-h-4 min-w-0 items-center gap-2">
       {file ? <button title={s.error ?? file.path} onClick={() => void reveal(file.path)} className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{body}</button>
         : <span title={s.error ?? s.text} className="flex min-w-0 items-center gap-1.5">{body}</span>}
       {!!s.added && <span className="shrink-0 text-good tabular-nums">+{s.added}</span>}
       {!!s.removed && <span className="shrink-0 text-destructive tabular-nums">-{s.removed}</span>}
-    </li>
+    </span>
+  );
+  const StepIcon = live ? LiveIcon : ({ className }: { className?: string }) => <Icon className={cn(className, s.failed && 'text-destructive')} aria-hidden />;
+  return (
+    <ChainOfThoughtStep icon={StepIcon} label={label} status={live ? 'active' : 'complete'}
+      description={s.failed && s.error ? <span className="line-clamp-2 text-destructive">{s.error}</span> : undefined}
+      className={cn('gap-2 text-xs [&_svg]:size-3.5', s.agent && 'pl-4')} />
   );
 }
+const LiveIcon = ({ className }: { className?: string }) => <Spinner className={cn(className, 'text-primary')} />;
 
 /** What a send asked for: each quote and note. */
-function Sent({ e }: { e: Activity }) {
+function Sent({ e, done }: { e: Activity; done: boolean }) {
   const [batch, setBatch] = useState<Batch | null>(null);
   useEffect(() => { void api<Batch>(`batch?id=${encodeURIComponent(e.id)}`).then(setBatch, () => {}); }, [e.id]);
   if (!batch) return null;
   return (
-    <ol className="mb-2 flex flex-col gap-2 text-xs">
+    <QueueList className="mt-0 mb-2 [&_ul]:-mx-3">
       {batch.items.map((c, k) => (
-        <li key={k}>
-          <div className="line-clamp-2 border-l-2 pl-2 text-muted-foreground">{c.anchor.quote}</div>
-          <div className="mt-0.5 whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{c.note}</div>
-        </li>
+        <QueueItem key={k} className="hover:bg-transparent">
+          <span className="flex items-start gap-2">
+            <QueueItemIndicator completed={done} />
+            <QueueItemContent className="line-clamp-none text-xs whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{c.note}</QueueItemContent>
+          </span>
+          <QueueItemDescription className="line-clamp-2 ml-4.5">{c.anchor.quote}</QueueItemDescription>
+        </QueueItem>
       ))}
-    </ol>
+    </QueueList>
   );
 }
 
@@ -123,7 +136,7 @@ function DividerRow({ d }: { d: Divider }) {
   const took = useElapsed(d.link === 'connecting' ? d.at : null);
   if (d.link === 'connecting') return (
     <Event id={d.id} node={<span className={cn(NODE, TONES.running)}><Spinner /></span>}>
-      <div className="flex min-h-6 items-center gap-2 text-[13px] text-foreground">{n.agent === 'the agent' ? 'Connecting to Trove' : `Connecting ${n.agent} to Trove`}<span className="text-xs text-primary tabular-nums">{took}</span></div>
+      <div className="flex min-h-6 items-center gap-2 text-[13px] text-foreground"><Shimmer as="span">{n.agent === 'the agent' ? 'Connecting to Trove' : `Connecting ${n.agent} to Trove`}</Shimmer><span className="text-xs text-primary tabular-nums">{took}</span></div>
     </Event>
   );
   if (d.login && !d.resolved) return (
@@ -165,17 +178,18 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   // The file this turn changed, as the review lists it: clicking the turn shows its changes there.
   const file = t.source === 'edit' ? undefined : t.paths.map((p) => files.find((f) => f.path === p || p.endsWith(`/${f.path}`))?.path).find(Boolean);
   return (
-    <Event id={t.id} node={<span title={label} className={cn(NODE, TONES[tone])}>{running && !needs ? <Spinner /> : <Source aria-label={label} />}</span>}>
+    <Event id={t.id} node={<span title={label} className={cn(NODE, TONES[tone === 'needs' ? 'done' : tone])}>{running && !needs ? <Spinner /> : <Source aria-label={label} />}</span>}>
       <div className="relative">
         <button onClick={file ? () => void showEdits(file) : t.file ? () => void reveal(t.file!) : more ? toggle : undefined} title={file ? `Show the changes in ${nameOf(file)}` : undefined}
           className={cn('group -mx-1.5 -mt-0.5 block w-[calc(100%+12px)] rounded-md py-0.5 pr-7 pl-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', more || t.file || file ? 'hover:bg-muted/50' : 'cursor-default')}>
-          <span className="flex min-h-5 min-w-0 items-center gap-1.5">
-            <span title={t.title} className="truncate text-[13px] font-medium text-foreground">{title}</span>
-            {status && <span className={cn('shrink-0 rounded-sm border px-1 text-[11px] leading-4', BADGES[tone as keyof typeof BADGES])}>{status}</span>}
-          </span>
+          <span title={t.title} className="flex min-h-5 min-w-0 items-center truncate text-[13px] font-medium text-foreground">{title}</span>
           {said && said !== title && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{said}</span>}
           {t.error && <span className="mt-0.5 line-clamp-2 text-xs text-destructive">{t.error}</span>}
-          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/75 tabular-nums">{meta}</span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground/75 tabular-nums">
+            {tone === 'running' ? <Shimmer as="span" className="shrink-0 text-[11px] leading-4">{status!}</Shimmer>
+              : status && <span className={cn('shrink-0 rounded-sm border px-1 text-[11px] leading-4', BADGES[tone as keyof typeof BADGES])}>{status}</span>}
+            <span className="truncate">{meta}</span>
+          </span>
         </button>
         {more && <button aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} onClick={toggle}
           className="group absolute top-0 -right-1.5 grid size-6 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
@@ -184,8 +198,15 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
       </div>
       {open && more && (
         <div className="mt-2">
-          {t.batch && <Sent e={t.batch} />}
-          {(t.steps.length > 0 || doing) && <ul>{t.steps.map((s) => <StepRow key={s.id} s={s} />)}{doing?.map((d) => <StepRow key={`${d.at}${d.tool}${d.text}`} live s={{ id: 'now', tool: d.tool, text: d.text, at: d.at, agent: d.agent }} />)}</ul>}
+          {t.batch && <Sent e={t.batch} done={t.state === 'done'} />}
+          {(t.steps.length > 0 || doing) && (
+            <ChainOfThought open className="max-w-none">
+              <ChainOfThoughtContent className="mt-0 space-y-1.5">
+                {t.steps.map((s) => <StepRow key={s.id} s={s} />)}
+                {doing?.map((d) => <StepRow key={`${d.at}${d.tool}${d.text}`} live s={{ id: 'now', tool: d.tool, text: d.text, at: d.at, agent: d.agent }} />)}
+              </ChainOfThoughtContent>
+            </ChainOfThought>
+          )}
           {t.result && said !== t.result.trim() && <div className="mt-2 text-body"><Markdown text={t.result} /></div>}
         </div>
       )}
@@ -193,20 +214,72 @@ function TurnRow({ t, live, open, toggle }: { t: Turn; live: boolean; open: bool
   );
 }
 
-/** Keeps the end of the feed in view while the reader is there. */
-function useFollow(key: unknown) {
-  const end = useRef<HTMLDivElement>(null);
-  const stuck = useRef(true);
-  const viewport = () => end.current?.closest<HTMLElement>('[data-slot=scroll-area-viewport]');
-  useEffect(() => {
-    const vp = viewport();
-    if (!vp) return;
-    const on = () => { stuck.current = vp.scrollHeight - vp.scrollTop - vp.clientHeight < 40; };
-    vp.addEventListener('scroll', on, { passive: true });
-    return () => vp.removeEventListener('scroll', on);
-  }, []);
-  useLayoutEffect(() => { const vp = viewport(); if (vp && stuck.current) vp.scrollTop = vp.scrollHeight; }, [key]);
-  return end;
+/** The last line of a result when it asks something: the agent ended its turn on a question. */
+const askedIn = (text?: string) => {
+  const last = (text ?? '').trim().split('\n').findLast((l) => l.trim())?.replace(/^[#>*\-\s]+/, '').replace(/[*`_]/g, '').trim() ?? '';
+  return last.endsWith('?') ? last : '';
+};
+
+/** Opens the agent's chat: the terminal drawer when this window runs it, else the terminal app it runs in. */
+async function openChat() {
+  const t = window.trove;
+  if (!t) return;
+  const s = await t.pty.state().catch(() => null);
+  if (s && s.exitCode === null) set({ drawer: true });
+  else void t.showTerminal();
+}
+
+/**
+ * What waits on you, as the feed's last event: a permission prompt or question in flight, what the agent left with
+ * `ask` or `reply`, or a turn that ended on a question. Gone once you answer (the next turn starts) or dismiss it.
+ */
+function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
+  const n = useNames();
+  const info = useStore((s) => s.source?.agentInfo);
+  const q = useStore((s) => s.question);
+  const [gone, setGone] = useState(() => load('ask-dismissed', ''));
+  const last = items.findLast((x): x is Turn => x.type === 'turn' && x.source !== 'edit');
+  const live = info?.waiting === 'permission' || info?.waiting === 'question' ? info.waiting : null;
+  const ended = last?.state === 'done' && info?.connected && info.waiting !== 'permission' ? askedIn(last.result) : ''; // not an old session's
+  const turn = last ? `t:${last.id}:${last.endedAt ?? ''}` : ''; // what dismissing hides: an ask and the turn it ended stay hidden together
+  const ask = live ? { id: `live:${info!.since}`, kind: live, text: info!.waitingText ?? '', at: info!.since ?? '' }
+    : q ? { id: turn || `q:${q.at}`, kind: q.kind, text: q.text, at: q.at }
+    : ended ? { id: turn, kind: 'question' as const, text: ended, at: last!.endedAt ?? last!.at }
+    : null;
+  if (!ask || ask.id === gone) return null;
+  const dismiss = () => { setGone(ask.id); save('ask-dismissed', ask.id); if (q) void dismissQuestion(); };
+  const Icon = ask.kind === 'permission' ? ShieldQuestion : MessageCircleQuestion;
+  const [tool, ...rest] = ask.text.split('\n'); // a permission: the tool, then what it would do
+  const wants = rest.join('\n').trim();
+  const asks = ask.kind === 'question' ? ask.text.split('\n').filter((l) => l.trim()) : []; // AskUserQuestion's questions, one a line
+  const title = ask.kind === 'permission' ? `${n.Agent} needs permission` : ask.kind === 'reply' ? `${n.Agent} replied` : asks.length > 1 ? `${n.Agent} has ${asks.length} questions` : `${n.Agent} has a question`;
+  return (
+    <Event id="ask" node={<span className={cn(NODE, TONES.needs)}><Icon aria-hidden /></span>}>
+      {/* Approval is asked in the agent's terminal, so the one action opens it. */}
+      {/* The whole card opens the chat; its button says so for keyboard and screen readers. */}
+      <Confirmation role="status" approval={{ id: ask.id }} state="approval-requested" onClick={window.trove ? (e) => { if (!(e.target as HTMLElement).closest('button')) void openChat(); } : undefined}
+        className={cn('gap-1 border-dirty/30 bg-dirty/5 p-2.5', window.trove && 'cursor-pointer transition-colors hover:bg-dirty/10')}>
+        <div className="flex min-h-5 items-center gap-2">
+          <ConfirmationTitle className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{title}</ConfirmationTitle>
+          {ask.at && <span className="shrink-0 text-xs text-muted-foreground">{ago(ask.at)}</span>}
+          {!live && <IconButton label="Dismiss" className="-my-1 -mr-1 size-6 [&_svg]:size-3.5" onClick={dismiss}><X /></IconButton>}
+        </div>
+        <ConfirmationRequest>
+          {ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
+              <p>{VERBS[tool!] ?? tool}</p>
+              <pre className="line-clamp-6 rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{wants}</pre>
+            </div>
+            : asks.length > 1 ? <ol className="list-decimal space-y-0.5 pl-4 text-xs text-body [overflow-wrap:anywhere]">{asks.map((a, k) => <li key={k}>{a}</li>)}</ol>
+            : ask.text && <p className="line-clamp-4 text-xs text-body [overflow-wrap:anywhere]">{ask.text}</p>}
+        </ConfirmationRequest>
+        {window.trove && <ConfirmationActions className="mt-1 self-start">
+          <ConfirmationAction variant="outline" size="sm" onClick={() => void openChat()}>
+            <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : 'Answer in chat'}
+          </ConfirmationAction>
+        </ConfirmationActions>}
+      </Confirmation>
+    </Event>
+  );
 }
 
 /** Every turn, oldest first. */
@@ -218,7 +291,6 @@ export function ActivityFeed() {
   const shown = items;
   const [flipped, setFlipped] = useState<Record<string, boolean>>({});
   const list = useRef<HTMLOListElement>(null);
-  const end = useFollow(`${entries.at(-1)?.id}:${shown.length}`);
   // The Stack handoff from Changes: the newest turn lands where the stack went.
   const newest = [...shown].reverse().find((x) => x.type === 'turn')?.id;
   useLayoutEffect(() => {
@@ -228,16 +300,20 @@ export function ActivityFeed() {
       [{ opacity: 0, transform: 'translateY(-8px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,1.25,.4,1)' });
   }, [landing, newest]);
   return (
-    <ScrollArea className="h-full">
-      {!shown.length ? <p className="px-4 py-3 text-muted-foreground">No activity yet</p> : (
+    // Sticks to the newest event while the reader is at the end; the button brings them back.
+    <Conversation className="h-full">
+      <ConversationContent className="gap-0 p-0">
+      {!shown.length ? <ConversationEmptyState className="items-start p-0 px-4 py-3 text-left"><p className="text-muted-foreground">No activity yet</p></ConversationEmptyState> : (
         <ol ref={list} className="p-3">
           {shown.map((x) => (x.type === 'divider'
             ? <DividerRow key={x.id} d={x} />
             : <TurnRow key={x.id} t={x} live={live} open={flipped[x.id] ?? ((x.state === 'running' || x.state === 'queued') && !(x.state === 'queued' && !live))}
                 toggle={() => setFlipped((f) => ({ ...f, [x.id]: !(f[x.id] ?? (x.state === 'running' || x.state === 'queued')) }))} />))}
+          <AskRow items={shown} />
         </ol>
       )}
-      <div ref={end} />
-    </ScrollArea>
+      </ConversationContent>
+      <ConversationScrollButton className="bottom-3 size-7" />
+    </Conversation>
   );
 }

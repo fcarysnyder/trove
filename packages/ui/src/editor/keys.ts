@@ -41,8 +41,8 @@ export function onKey(e: KeyboardEvent) {
     if (act) { e.preventDefault(); return pickAction(act); }
     if (e.key === 'Escape') { s.pick.range.startContainer.ownerDocument?.getSelection()?.removeAllRanges(); return set({ pick: null }); }
   }
-  // HTML: V points at elements, O circles them, T (or Esc) is back to selecting text.
-  const tool = ({ v: 'pointer', o: 'loop', t: 'text' } as const)[e.key.toLowerCase() as 'v' | 'o' | 't'];
+  // HTML: V points at elements, R boxes them, L (or O) lassos them, T (or Esc) is back to using the page.
+  const tool = ({ v: 'pointer', r: 'box', l: 'loop', o: 'loop', t: 'text' } as const)[e.key.toLowerCase() as 'v' | 'r' | 'l' | 'o' | 't'];
   if (tool && canMark()) { e.preventDefault(); return setTool(tool); }
   if (e.key === 'Escape' && (get().mark || get().tool !== 'text')) return escapeTool();
   if (e.key === '[') togglePanel('files');

@@ -6,6 +6,8 @@ export const SOURCE_LIMIT = 1_000_000;
 export const showsSource = (s: State = get()) => s.current?.kind === 'html' && s.htmlView === 'source' && s.current.text.length <= SOURCE_LIMIT;
 
 export const frameEl = () => document.querySelector<HTMLIFrameElement>('iframe.doc-frame');
+/** How much the frame is shrunk to fit a device size in the view: screen px per page px. */
+export const frameScale = (f: HTMLIFrameElement | null = frameEl()) => (f && f.offsetWidth ? f.getBoundingClientRect().width / f.offsetWidth : 1);
 export const blockEl = (i: number) => document.querySelector<HTMLElement>(`.md .block[data-i="${i}"]`);
 export function bodyOf(i: number | null): HTMLElement | null {
   if (get().current?.kind === 'html' && !showsSource()) return frameEl()?.contentDocument?.body ?? null;

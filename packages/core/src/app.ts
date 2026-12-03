@@ -636,7 +636,7 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end, error }) => {
+    'POST /api/signal': (_, { kind, text, reply, end, error, notice }) => {
       if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
@@ -646,7 +646,8 @@ export function createApp(o: AppOptions): App {
       }
       if (kind === 'login' && signal.waiting !== 'login') note('login', agentInfo().label);
       if (kind === 'working') unwait();
-      else signal = { waiting: kind, ...(text?.trim() ? { text: text.trim().slice(0, 200) } : {}), since: new Date().toISOString() };
+      else if (notice && (signal.waiting === 'permission' || signal.waiting === 'question') && kind !== 'idle' && signal.text) {} // the prompt itself said more
+      else signal = { waiting: kind, ...(text?.trim() ? { text: text.trim().slice(0, 800) } : {}), since: new Date().toISOString() };
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.

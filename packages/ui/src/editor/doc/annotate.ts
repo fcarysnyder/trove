@@ -1,4 +1,4 @@
-// Marking an HTML file by its elements: the Pointer and Circle tools, what they pick in the frame, and
+// Marking an HTML file by its elements: the Pointer, Box and Lasso tools, what they pick in the frame, and
 // what each picked element carries so the agent can find it in source. The geometry and the selector
 // steps are pure (lib.test.ts); the rest reads the frame's DOM. A mark becomes an ordinary Draft.
 import type { AnchorHit } from '@trove/core/anchor';
@@ -175,11 +175,11 @@ export function resolve(doc: Document | null | undefined, t: ElementTarget): Ele
   }
 }
 
-export function elementAnchor(els: Element[], shape?: Pt[]): Anchor {
+export function elementAnchor(els: Element[], shape?: Pt[], box?: boolean): Anchor {
   const targets = els.map(describe);
   return {
     quote: summary(targets), prefix: '', suffix: '', path: headingPath(els[0]!.ownerDocument, els[0]!), raw: targets[0]!.html, targets,
-    ...(shape ? { shape: { kind: 'loop' as const, points: shape } } : {}),
+    ...(shape ? { shape: { kind: box ? 'box' as const : 'loop' as const, points: shape } } : {}),
   };
 }
 
@@ -201,9 +201,17 @@ function looped(doc: Document, poly: Pt[]): Element[] {
 
 // ---- tool state -------------------------------------------------------------------------------
 
-export type Tool = 'text' | 'pointer' | 'loop';
-/** A pending mark: the elements picked (shift-click adds or removes), and the loop when it was drawn. */
-export interface Mark { els: Element[]; shape?: Pt[] }
+export type Tool = 'text' | 'pointer' | 'box' | 'loop';
+/** A pending mark: the elements picked (shift-click adds or removes), and the loop or box when one was drawn. */
+export interface Mark { els: Element[]; shape?: Pt[]; box?: boolean }
+
+/** A box's four corners from two opposite ones. */
+export const corners = ([a, b]: Pt[]): Pt[] => {
+  const { left, top, right, bottom } = bounds([a!, b ?? a!]);
+  return [[left, top], [right, top], [right, bottom], [left, bottom]];
+};
+/** Straight edges through the points: a box, not a hand-drawn loop. */
+export const polyPath = (pts: Pt[]) => `${pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join(' ')} Z`;
 /** Let go of the pending mark; its card closes. */
 export const dropMark = () => set({ mark: null, markKind: 'change' });
 
@@ -238,7 +246,7 @@ export function showTargets(k: number) {
 // The frame's cursors while a tool is on; page styles lose to !important.
 const FRAME_CSS = `[data-trove-toolbar] { display: none !important; }
 html[data-trove-tool=pointer], html[data-trove-tool=pointer] * { cursor: default !important; }
-html[data-trove-tool=loop], html[data-trove-tool=loop] * { cursor: crosshair !important; user-select: none !important; }`;
+html[data-trove-tool=loop], html[data-trove-tool=loop] *, html[data-trove-tool=box], html[data-trove-tool=box] * { cursor: crosshair !important; user-select: none !important; }`;
 
 /**
  * Called on each frame load. While Pointer or Circle is on, the page never sees a click: its buttons,
@@ -275,7 +283,7 @@ export function wireFrame(doc: Document, commit: (text: string) => void) {
     // Clicking away from a written note adds it; an empty one is let go.
     const text = cardField()?.value.trim();
     if (text && get().mark) commit(text);
-    if (get().tool === 'loop') {
+    if (get().tool === 'loop' || get().tool === 'box') {
       set({ drawing: [at(e)], mark: null });
       return doc.documentElement.setPointerCapture(e.pointerId); // the loop can leave the frame and come back
     }
@@ -288,6 +296,7 @@ export function wireFrame(doc: Document, commit: (text: string) => void) {
     const { drawing } = get();
     if (drawing) {
       const p = at(e), last = drawing.at(-1)!;
+      if (get().tool === 'box') return set({ drawing: [drawing[0]!, p] });
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 3) set({ drawing: [...drawing, p] });
       return;
     }
@@ -301,11 +310,12 @@ export function wireFrame(doc: Document, commit: (text: string) => void) {
     if (!pts) return;
     swallow(e);
     set({ drawing: null });
-    const b = bounds(pts);
-    if (b.right - b.left < 8 || b.bottom - b.top < 8) return; // a click or a stroke, not a loop
-    const poly = simplify([...pts, at(e)]);
+    const b = bounds([...pts, at(e)]);
+    const box = get().tool === 'box';
+    if (b.right - b.left < 8 || b.bottom - b.top < 8) return; // a click or a stroke, not a loop or a box
+    const poly = box ? corners([pts[0]!, at(e)]) : simplify([...pts, at(e)]);
     const els = looped(doc, poly);
-    set({ mark: { els: els.length ? els : [doc.body], shape: poly } });
+    set({ mark: { els: els.length ? els : [doc.body], shape: poly, box } });
     focusCard();
   };
   win.addEventListener('pointerup', finish, true);

@@ -85,7 +85,7 @@ export interface Anchor {
   /** HTML: the elements a pointer or loop mark is about, in pick order. quote, raw and path still describe the first. */
   targets?: ElementTarget[];
   /** HTML: the loop drawn around `targets`, in the frame's document coordinates, rounded, at most 64 points. */
-  shape?: { kind: 'loop'; points: [number, number][] };
+  shape?: { kind: 'loop' | 'box'; points: [number, number][] }; // box: its four corners
 }
 
 /** One element of an HTML file, with what finds it in source. Values from the rendered page; text and html are clipped. */
@@ -303,7 +303,7 @@ export interface AgentBody { id: AgentId | null; label?: string } // POST /api/a
  * The last signal wins; 'working' clears waiting. text: the tool name or the notification's message, up to 200 chars.
  * end: the agent's turn is over, with reply as its last message; Activity closes the turn with it.
  */
-export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string } // end: the turn ended (Stop hook), reply its last message
+export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string; notice?: boolean } // end: the turn ended (Stop hook), reply its last message; notice: from a Notification
 /** POST /api/turn -> Activity: Claude Code's hooks, a prompt submitted or a tool call finished. start: a tool call began (PreToolUse); returns AgentInfo and logs nothing. */
 export interface TurnBody { event: 'prompt' | 'step' | 'start' | 'cancel'; text: string; use?: string; tool?: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
 export type SourceResponse = SourceInfo; // GET /api/source

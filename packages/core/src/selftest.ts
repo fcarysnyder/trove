@@ -627,6 +627,7 @@ async function agentCase(temps: string[]) {
   assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', text: 7 })).status, 400);
   const asked = await signal({ kind: 'permission', text: ' Bash ' });
   assert.deepEqual([asked.waiting, asked.waitingText, typeof asked.since], ['permission', 'Bash', 'string']);
+  assert.equal((await signal({ kind: 'permission', text: 'Claude needs your permission to use Bash', notice: true })).waitingText, 'Bash', "a notification keeps the prompt's own text");
   assert.deepEqual([(await signal({ kind: 'idle' })).waitingText, (await source()).agentInfo.waiting], [undefined, 'idle'], 'the last signal wins');
   await call(port, 'POST', '/api/message', { text: 'Go on.' });
   assert.equal((await source()).agentInfo.waiting, null, "the user's message ends an idle wait");

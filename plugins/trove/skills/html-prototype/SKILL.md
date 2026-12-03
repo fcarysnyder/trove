@@ -86,7 +86,8 @@ not be pinned by its target alone: read the note, and ask in chat rather than gu
 - **Several targets** are one request about all of them together (make these match, align
   these, swap these), not the same request repeated per element.
 - **A circle** (`shape: {kind: 'loop', points}`) is a freehand outline the user drew around part of
-  the page, in the page's document coordinates. Its `targets` are the fewest elements it
+  the page, in the page's document coordinates; a box (`kind: 'box'`, its four corners) is a
+  rectangle dragged the same way. Read both alike. Its `targets` are the fewest elements it
   encloses. Read it as one request about that region: the note may concern the targets'
   layout, spacing or relationship to each other, or something missing in the area. The points
   only say where on the page it was; do not use them for anything else.

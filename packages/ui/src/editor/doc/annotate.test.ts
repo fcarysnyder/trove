@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bounds, clip, coverage, enclosed, inPolygon, selectorOf, simplify, smoothPath, summary, type Box, type Pt } from './annotate';
+import { bounds, clip, corners, coverage, enclosed, inPolygon, selectorOf, simplify, smoothPath, summary, type Box, type Pt } from './annotate';
 
 const square = (x: number, y: number, s: number): Pt[] => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
 interface Node { name: string; box: Box | null; kids: Node[] }
@@ -8,6 +8,9 @@ const at = (left: number, top: number, w: number, h: number): Box => ({ left, to
 const pick = (roots: Node[], poly: Pt[]) => enclosed(roots, (n) => n.box, (n) => n.kids, poly).map((n) => n.name);
 
 describe('loop geometry', () => {
+  it('makes a box from two opposite corners, dragged either way', () => {
+    expect(corners([[10, 20], [0, 0]])).toEqual(square(0, 0, 10).map(([x, y]) => [x, y * 2]));
+  });
   it('tells inside from outside, even for a loop that crosses itself', () => {
     const sq = square(0, 0, 10);
     expect(inPolygon([5, 5], sq)).toBe(true);

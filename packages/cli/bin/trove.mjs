@@ -139,10 +139,15 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
     await call(port, 'POST', '/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
     return;
   }
-  const text = typeof input.tool_name === 'string' ? input.tool_name : typeof input.message === 'string' ? input.message : undefined;
+  // AskUserQuestion: every question it asks, one per line.
+  const asked = Array.isArray(input.tool_input?.questions) ? input.tool_input.questions.map((/** @type {any} */ q) => q?.question).filter((/** @type {unknown} */ q) => typeof q === 'string' && q.trim()).join('\n') : '';
+  // A permission prompt: the tool, then on the next line what it would do (a Bash command whole, else the step's text).
+  const detail = asked || typeof input.tool_name !== 'string' ? '' : typeof input.tool_input?.command === 'string' ? input.tool_input.command.trim() : stepOf(input)?.text ?? '';
+  const text = asked || (typeof input.tool_name === 'string' ? (detail ? `${input.tool_name}\n${detail}` : input.tool_name) : typeof input.message === 'string' ? input.message : undefined);
   const end = kind === 'idle'; // the Stop hook: the turn is over, with its answer
   const reply = end ? lastReply(input) : undefined;
-  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}) });
+  // notice: a Notification, whose generic message must not replace the prompt's own text.
+  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}), ...(kind === 'notification' ? { notice: true } : {}) });
 }
 
 async function main() {
