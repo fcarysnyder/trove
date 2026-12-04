@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-03
+
+Files no longer holds on to reviews that are over. Committed and Rejected clear once the base has your work, so back on an up-to-date main both are empty, and you can discard a rejected file yourself.
+
 ### Added
 
 - Discard on a rejected file deletes its saved changes for good, so it leaves the Rejected list.
