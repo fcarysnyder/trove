@@ -18,7 +18,7 @@ import { stateInfo, status } from '@/lib/status';
 import { mod, nameOf, plural, tilde } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { AnnotateBar, AnnotateLayer, commitMark } from './Annotate';
-import { accept, closeView, compare, discard, entry, focusComment, loadRecents, nextPending, openRecent, openWorktree, pickVersion, post, reject, restore, restoreVersion, revertAll, saveFile, setShowNew, skip, togglePanel, unsavedBlocks, versionsOf } from './actions';
+import { accept, closeView, compare, discard, discardRejected, entry, focusComment, loadRecents, nextPending, openRecent, openWorktree, pickVersion, post, reject, restore, restoreVersion, revertAll, saveFile, setShowNew, skip, togglePanel, unsavedBlocks, versionsOf } from './actions';
 import { Count, IconButton, nothingText, PathLabel } from './bits';
 import { Icon, StateIcons } from './StateIcon';
 import { DEVICES, get, set, useFolder, useNames, useStore, type Device, type Size } from './store';
@@ -576,7 +576,12 @@ function DocFooter() {
       </span>
       {f.state === 'working' ? unlock
         : f.state === 'accepted' ? <Button variant="ghost" size="default" disabled={busy} onClick={act(() => post('unaccept'))}>Undo accept</Button>
-        : f.state === 'rejected' ? <Button variant="ghost" size="default" onClick={act(restore)}>Restore</Button>
+        : f.state === 'rejected' ? (
+          <>
+            <DiscardButton path={current.path} />
+            <Button variant="ghost" size="default" onClick={act(restore)}>Restore</Button>
+          </>
+        )
         : f.state === 'skipped' ? (
           <>
             <Button variant="ghost" size="default" disabled={busy} onClick={act(() => skip(false))}>Unskip</Button>
@@ -595,26 +600,37 @@ function DocFooter() {
   );
 }
 
-/** Reject, behind a confirm that says what happens to the file. X opens it too. */
-function RejectButton({ path, untracked, disabled }: { path: string; untracked: boolean; disabled: boolean }) {
-  const open = useStore((s) => s.rejecting);
-  const what = untracked ? `Deletes ${nameOf(path)}.` : `Undoes every uncommitted change to ${nameOf(path)}.`;
+/** A destructive action behind a confirm that says what happens to the file. */
+function ConfirmButton({ label, what, open, onOpenChange, onConfirm, disabled }: { label: string; what: string; open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void; disabled?: boolean }) {
   return (
-    <Popover open={open} onOpenChange={(o) => set({ rejecting: o })}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="default" disabled={disabled} className="text-destructive hover:text-destructive aria-expanded:text-destructive">Reject</Button>
+        <Button variant="ghost" size="default" disabled={disabled} className="text-destructive hover:text-destructive aria-expanded:text-destructive">{label}</Button>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-72 gap-3"
         onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-confirm]')?.focus(); }}
         onCloseAutoFocus={(e) => e.preventDefault()}>
-        <p className="text-[13px] text-body">{what} Restore brings it back.</p>
+        <p className="text-[13px] text-body">{what}</p>
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" size="default" onClick={() => set({ rejecting: false })}>Cancel</Button>
-          <Button size="default" data-confirm onClick={() => { set({ rejecting: false }); void reject(); }}>Reject</Button>
+          <Button variant="ghost" size="default" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button size="default" data-confirm onClick={() => { onOpenChange(false); onConfirm(); }}>{label}</Button>
         </div>
       </PopoverContent>
     </Popover>
   );
+}
+
+/** Reject, behind its confirm. X opens it too. */
+function RejectButton({ path, untracked, disabled }: { path: string; untracked: boolean; disabled: boolean }) {
+  const open = useStore((s) => s.rejecting);
+  const what = untracked ? `Deletes ${nameOf(path)}.` : `Undoes every uncommitted change to ${nameOf(path)}.`;
+  return <ConfirmButton label="Reject" what={`${what} Restore brings it back.`} open={open} onOpenChange={(o) => set({ rejecting: o })} onConfirm={() => void reject()} disabled={disabled} />;
+}
+
+/** Discard a rejected file's backup, behind its confirm: after it, Restore has nothing to bring back. */
+function DiscardButton({ path }: { path: string }) {
+  const [open, setOpen] = useState(false);
+  return <ConfirmButton label="Discard" what={`Deletes the rejected changes to ${nameOf(path)} for good.`} open={open} onOpenChange={setOpen} onConfirm={() => void discardRejected()} />;
 }
 
 const SAVE_KEY = mod === 'Cmd' ? '⌘S' : 'Ctrl S';

@@ -81,7 +81,7 @@ function jsonl(file: string): any[] {
 
 interface EditRecord { before: string; saved?: string; blocks: BlockEdit[] }
 /** A rejected file's backup: the working text, the index copy (null: none) and its comment drafts. */
-interface Rejected { text: string; staged: string | null; drafts: Draft[]; at: string }
+interface Rejected { text: string; staged: string | null; drafts: Draft[]; at: string; base?: string | null } // base: the source's mergeBase at the reject
 type Result = [number, unknown];
 
 /** The source `root` names: a folder when asked for or outside any repository, else its git working tree. */
@@ -194,9 +194,20 @@ export function createApp(o: AppOptions): App {
 
   function list(): FileEntry[] {
     const before = seen.size;
+    let dropped = false;
+    // A rejection belongs to the review it was made in: once the base moves under the checkout (main
+    // pulled, or the work pushed), its backup is dropped. One saved before bases were kept starts from now.
+    if (source.kind === 'git' && rejected.size) {
+      const base = source.mergeBase(current);
+      for (const [path, r] of rejected) {
+        if (r.base === undefined) r.base = base;
+        else if (!base || !r.base || r.base === base) continue;
+        else rejected.delete(path);
+        dropped = true;
+      }
+    }
     const out = source.kind === 'git' ? source.list(current, seen, new Set(rejected.keys())) : source.list(current);
     // A rejected path the source reports again has new content (say, regenerated): it is live again.
-    let dropped = false;
     for (const f of out) {
       if (rejected.delete(f.path)) dropped = true;
       if (skipped.has(f.path)) f.skipped = true;
@@ -395,7 +406,7 @@ export function createApp(o: AppOptions): App {
       const text = read(rel);
       if (sha(text) !== hash) return [409, { error: 'The file changed; read it again before rejecting', hash: sha(text) }];
       const d = drafts();
-      rejected.set(rel, { text, staged: repo.indexed(rel), drafts: d[rel] ?? [], at: new Date().toISOString() });
+      rejected.set(rel, { text, staged: repo.indexed(rel), drafts: d[rel] ?? [], at: new Date().toISOString(), base: repo.mergeBase(current) });
       updated.delete(rel);
       skipped.delete(rel);
       saveState(); // the backup is on disk before the file changes
@@ -417,6 +428,13 @@ export function createApp(o: AppOptions): App {
       write(rel, gone.text);
       if (gone.drafts.length) saveDrafts({ ...drafts(), [rel]: gone.drafts });
       rejected.delete(rel);
+      saveState();
+      return [200, { ok: true }];
+    },
+    // Discard a rejected file's backup for good: it leaves the list, and Restore has nothing to bring back.
+    'POST /api/discard': (_, { path }) => {
+      const rel = listed(path);
+      if (!rel || !rejected.delete(rel)) return [404, { error: 'not rejected' }];
       saveState();
       return [200, { ok: true }];
     },
