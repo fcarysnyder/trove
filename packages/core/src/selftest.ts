@@ -118,6 +118,9 @@ async function gitCase(temps: string[]) {
   writeFileSync(join(root, 'r.md'), '# R\n');
   sh('add', '.');
   sh('commit', '-qm', 'base');
+  // A remote whose main is at this commit: what main commits below stays ahead of the base, so it lists as committed.
+  sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  sh('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   sh('mv', 'r.md', 'r é ñ.md'); // a staged rename to a path with spaces and non-ASCII
   writeFileSync(join(root, 'a.md'), doc.replace('Para one.', 'Para one, changed.'));
   writeFileSync(join(root, 'b.md'), '# B\n');
@@ -436,6 +439,16 @@ async function gitCase(temps: string[]) {
   writeFileSync(join(root, 'b.md'), '# B, regenerated\n');
   assert.equal((await states())['b.md'], 'queue');
   assert.equal((await post('/api/restore', { path: 'b.md' })).status, 404);
+  // Discard: the backup is gone for good. And one left behind goes when the base moves (here: pushed).
+  const gone = async (p: string, text: string) => { writeFileSync(join(root, p), text); assert.equal((await post('/api/reject', { path: p, hash: sha(text) })).status, 200); };
+  await gone('b.md', '# B, to discard\n');
+  assert.equal((await post('/api/discard', { path: 'b.md' })).status, 200);
+  assert.deepEqual([(await states())['b.md'], (await post('/api/restore', { path: 'b.md' })).status, (await post('/api/discard', { path: 'b.md' })).status], [undefined, 404, 404], 'discarded: not listed, nothing to restore');
+  await gone('b.md', '# B, to outlive\n');
+  const pushed = sh('rev-parse', 'origin/main').trim();
+  sh('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal((await states())['b.md'], undefined, 'the base moved: the rejection went with its review');
+  sh('update-ref', 'refs/remotes/origin/main', pushed);
 
   // Create PR: refused while a file waits; then one line for the agent, and no commit by Trove.
   assert.equal((await post('/api/pr', {})).status, 409, 'pending files: no PR');
@@ -495,6 +508,14 @@ async function branchCase(temps: string[]) {
   assert.equal(cli.app.settings().scope, 'branch');
   assert.equal(JSON.parse(readFileSync(join(cli.app.info().stateDir, 'settings.json'), 'utf8')).scope, 'uncommitted');
   await cli.app.close();
+  // A seen file lists as committed while the branch is ahead of its base by it, and leaves once the base has it.
+  sh('commit', '-qm', 'reviewed'); // edit.md, accepted above
+  const last = await listen({ root });
+  const committed = async () => (await call(last.port, 'GET', '/api/files')).body.files.filter((f: any) => f.committed).map((f: any) => f.path);
+  assert.deepEqual(await committed(), ['edit.md'], 'committed on the branch: listed as committed');
+  sh('branch', '-f', 'main', 'HEAD'); // merged
+  assert.deepEqual(await committed(), [], 'the base has it: gone from the list');
+  await last.app.close();
 }
 
 // The switcher: branches and worktrees, a switch that re-lists the queue, and every refusal.

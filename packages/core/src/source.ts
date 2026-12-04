@@ -126,6 +126,8 @@ export function openSource(root: string) {
     stateDir,
     /** The branch scope's base ref: Settings.base, or auto. */
     resolveBase,
+    /** The commit HEAD forks from the base at, or null with no base. It moves when the base's work is pulled in, or HEAD's is pushed to it. */
+    mergeBase,
     branch,
     head: g.head,
     branches: () => g.branches(top),
@@ -150,7 +152,7 @@ export function openSource(root: string) {
     },
     /**
      * The queue. What git lists is added to `seen`, and seen files stay listed (as committed) after
-     * git stops reporting them. Paths in `hide` (rejected ones) are listed only when git status
+     * git stops reporting them, while the branch is ahead of its base by them. Paths in `hide` (rejected ones) are listed only when git status
      * reports them, never from `seen` or the branch diff.
      */
     list(s: Settings, seen: Set<string>, hide = new Set<string>()): FileEntry[] {
@@ -168,17 +170,22 @@ export function openSource(root: string) {
       }
       // A file the review has listed stays listed, as accepted and committed, once git stops reporting
       // it (its staged copy got committed), so the count holds steady and the page can file it away.
-      // Filtered by the current settings, so turning a type off or excluding a folder drops its files.
+      // Only while the branch carries that commit ahead of its base: once the base has it (merged or
+      // pushed), or another branch is checked out, it leaves the list and `seen`. With no base to
+      // compare with, it stays. Filtered by the current settings, so turning a type off drops its files.
       const have = new Set(out.map((f) => f.path));
-      for (const path of seen) {
-        if (!have.has(path) && !hide.has(path) && included(path, s) && existsSync(join(top, path))) out.push({ ...entry(path, kindOf(path, s)!, false, true), committed: true });
+      const gone = [...seen].filter((path) => !have.has(path));
+      const mb = s.scope === 'branch' || gone.length ? mergeBase(s) : null;
+      const ahead = new Set(mb ? git('diff', '--name-only', '-z', '--diff-filter=d', mb, 'HEAD', '--', ...spec).split('\0') : []);
+      for (const path of gone) {
+        if (mb && !ahead.has(path)) seen.delete(path);
+        else if (!hide.has(path) && included(path, s) && existsSync(join(top, path))) out.push({ ...entry(path, kindOf(path, s)!, false, true), committed: true });
       }
       for (const f of out) { seen.add(f.path); have.add(f.path); }
       // Branch scope: also every file the branch changed since its merge-base. Committed and unmodified,
       // so staged; not added to `seen`, which would list them as committed after a switch back.
-      const mb = s.scope === 'branch' ? mergeBase(s) : null;
-      if (mb) {
-        for (const path of git('diff', '--name-only', '-z', '--diff-filter=d', mb, 'HEAD', '--', ...spec).split('\0')) {
+      if (s.scope === 'branch') {
+        for (const path of ahead) {
           const kind = path && !have.has(path) && !hide.has(path) && existsSync(join(top, path)) ? kindOf(path, s) : null;
           if (kind) out.push(entry(path, kind, false, true));
         }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// trove 0.11.0: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
+// trove 0.11.1: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
 
 // bin/trove.mjs
 import { existsSync as existsSync4, readFileSync as readFileSync5, realpathSync as realpathSync4, statSync as statSync3 } from "node:fs";
@@ -1738,6 +1738,8 @@ function openSource(root) {
     stateDir,
     /** The branch scope's base ref: Settings.base, or auto. */
     resolveBase,
+    /** The commit HEAD forks from the base at, or null with no base. It moves when the base's work is pulled in, or HEAD's is pushed to it. */
+    mergeBase,
     branch,
     head: g.head,
     branches: () => g.branches(top),
@@ -1772,7 +1774,7 @@ function openSource(root) {
     },
     /**
      * The queue. What git lists is added to `seen`, and seen files stay listed (as committed) after
-     * git stops reporting them. Paths in `hide` (rejected ones) are listed only when git status
+     * git stops reporting them, while the branch is ahead of its base by them. Paths in `hide` (rejected ones) are listed only when git status
      * reports them, never from `seen` or the branch diff.
      */
     list(s, seen, hide = /* @__PURE__ */ new Set()) {
@@ -1789,16 +1791,19 @@ function openSource(root) {
         if (kind) out2.push(entry(path, kind, x2 === "?", y2 === " "));
       }
       const have = new Set(out2.map((f) => f.path));
-      for (const path of seen) {
-        if (!have.has(path) && !hide.has(path) && included(path, s) && existsSync(join2(top, path))) out2.push({ ...entry(path, kindOf(path, s), false, true), committed: true });
+      const gone = [...seen].filter((path) => !have.has(path));
+      const mb = s.scope === "branch" || gone.length ? mergeBase(s) : null;
+      const ahead = new Set(mb ? git("diff", "--name-only", "-z", "--diff-filter=d", mb, "HEAD", "--", ...spec).split("\0") : []);
+      for (const path of gone) {
+        if (mb && !ahead.has(path)) seen.delete(path);
+        else if (!hide.has(path) && included(path, s) && existsSync(join2(top, path))) out2.push({ ...entry(path, kindOf(path, s), false, true), committed: true });
       }
       for (const f of out2) {
         seen.add(f.path);
         have.add(f.path);
       }
-      const mb = s.scope === "branch" ? mergeBase(s) : null;
-      if (mb) {
-        for (const path of git("diff", "--name-only", "-z", "--diff-filter=d", mb, "HEAD", "--", ...spec).split("\0")) {
+      if (s.scope === "branch") {
+        for (const path of ahead) {
           const kind = path && !have.has(path) && !hide.has(path) && existsSync(join2(top, path)) ? kindOf(path, s) : null;
           if (kind) out2.push(entry(path, kind, false, true));
         }
@@ -2052,8 +2057,17 @@ function createApp(o) {
   activity.push(...[...byId.values()].sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0).slice(-KEEP));
   function list() {
     const before = seen.size;
-    const out2 = source.kind === "git" ? source.list(current, seen, new Set(rejected.keys())) : source.list(current);
     let dropped = false;
+    if (source.kind === "git" && rejected.size) {
+      const base = source.mergeBase(current);
+      for (const [path, r] of rejected) {
+        if (r.base === void 0) r.base = base;
+        else if (!base || !r.base || r.base === base) continue;
+        else rejected.delete(path);
+        dropped = true;
+      }
+    }
+    const out2 = source.kind === "git" ? source.list(current, seen, new Set(rejected.keys())) : source.list(current);
     for (const f of out2) {
       if (rejected.delete(f.path)) dropped = true;
       if (skipped.has(f.path)) f.skipped = true;
@@ -2319,7 +2333,7 @@ function createApp(o) {
       const text = read(rel);
       if (sha(text) !== hash) return [409, { error: "The file changed; read it again before rejecting", hash: sha(text) }];
       const d = drafts();
-      rejected.set(rel, { text, staged: repo.indexed(rel), drafts: d[rel] ?? [], at: (/* @__PURE__ */ new Date()).toISOString() });
+      rejected.set(rel, { text, staged: repo.indexed(rel), drafts: d[rel] ?? [], at: (/* @__PURE__ */ new Date()).toISOString(), base: repo.mergeBase(current) });
       updated.delete(rel);
       skipped.delete(rel);
       saveState();
@@ -2344,6 +2358,13 @@ function createApp(o) {
       write(rel, gone.text);
       if (gone.drafts.length) saveDrafts({ ...drafts(), [rel]: gone.drafts });
       rejected.delete(rel);
+      saveState();
+      return [200, { ok: true }];
+    },
+    // Discard a rejected file's backup for good: it leaves the list, and Restore has nothing to bring back.
+    "POST /api/discard": (_2, { path }) => {
+      const rel = listed(path);
+      if (!rel || !rejected.delete(rel)) return [404, { error: "not rejected" }];
       saveState();
       return [200, { ok: true }];
     },
@@ -2982,6 +3003,8 @@ async function gitCase(temps) {
   writeFileSync4(join5(root, "r.md"), "# R\n");
   sh("add", ".");
   sh("commit", "-qm", "base");
+  sh("update-ref", "refs/remotes/origin/main", "HEAD");
+  sh("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
   sh("mv", "r.md", "r \xE9 \xF1.md");
   writeFileSync4(join5(root, "a.md"), doc.replace("Para one.", "Para one, changed."));
   writeFileSync4(join5(root, "b.md"), "# B\n");
@@ -3263,6 +3286,18 @@ ${lines2[0]}
   writeFileSync4(join5(root, "b.md"), "# B, regenerated\n");
   assert.equal((await states())["b.md"], "queue");
   assert.equal((await post("/api/restore", { path: "b.md" })).status, 404);
+  const gone = async (p, text) => {
+    writeFileSync4(join5(root, p), text);
+    assert.equal((await post("/api/reject", { path: p, hash: sha(text) })).status, 200);
+  };
+  await gone("b.md", "# B, to discard\n");
+  assert.equal((await post("/api/discard", { path: "b.md" })).status, 200);
+  assert.deepEqual([(await states())["b.md"], (await post("/api/restore", { path: "b.md" })).status, (await post("/api/discard", { path: "b.md" })).status], [void 0, 404, 404], "discarded: not listed, nothing to restore");
+  await gone("b.md", "# B, to outlive\n");
+  const pushed = sh("rev-parse", "origin/main").trim();
+  sh("update-ref", "refs/remotes/origin/main", "HEAD");
+  assert.equal((await states())["b.md"], void 0, "the base moved: the rejection went with its review");
+  sh("update-ref", "refs/remotes/origin/main", pushed);
   assert.equal((await post("/api/pr", {})).status, 409, "pending files: no PR");
   await post("/api/accept-all", { paths: Object.keys(await states()) });
   const head = sh("rev-parse", "HEAD");
@@ -3317,6 +3352,13 @@ async function branchCase(temps) {
   assert.equal(cli.app.settings().scope, "branch");
   assert.equal(JSON.parse(readFileSync4(join5(cli.app.info().stateDir, "settings.json"), "utf8")).scope, "uncommitted");
   await cli.app.close();
+  sh("commit", "-qm", "reviewed");
+  const last = await listen({ root });
+  const committed = async () => (await call(last.port, "GET", "/api/files")).body.files.filter((f) => f.committed).map((f) => f.path);
+  assert.deepEqual(await committed(), ["edit.md"], "committed on the branch: listed as committed");
+  sh("branch", "-f", "main", "HEAD");
+  assert.deepEqual(await committed(), [], "the base has it: gone from the list");
+  await last.app.close();
 }
 async function switchCase(temps) {
   const { root, sh } = newRepo("trove-switch-");

@@ -220,6 +220,24 @@ export async function restore() {
   await open(current.path);
 }
 
+/** Delete a rejected file's backup for good; on to the next pending file, or none. */
+export async function discardRejected() {
+  const { current } = get();
+  if (!current) return;
+  const next = nextPending();
+  try {
+    await api('discard', { path: current.path });
+  } catch (e) {
+    toast(errText(e));
+    return;
+  }
+  toast('Discarded');
+  if (next) return open(next.path);
+  set({ current: null });
+  lastList = '';
+  await refresh();
+}
+
 export async function post(route: 'unaccept' | 'release') {
   const { current } = get();
   if (!current) return;
