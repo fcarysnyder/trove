@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -28,7 +28,15 @@ test('the bundle builds, serves a repository and prints the done command', async
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).kind).toBe('git');
     const run = (...a: string[]) => spawnSync(process.execPath, [bundle, ...a, '--port', String(port)], { encoding: 'utf8' });
     expect(run('info').stdout.trim()).toBe(line);
-    expect(run('attach', '--agent', 'codex').stdout.trim()).toBe(line);
+    // One agent at a time: each attach gets a token and announces it to whoever is already streaming; notices name the latest.
+    const attach = (agent: string) => run('attach', '--agent', agent).stdout.trim().match(/^attached as (\w{8}); (.*)$/)!;
+    const [, first, attachLine] = attach('claude');
+    expect(attachLine).toBe(line);
+    const [, second] = attach('codex');
+    expect(second).not.toBe(first);
+    const events = () => readFileSync(line.match(/notices in (.*?); /)![1], 'utf8');
+    expect(events()).toContain(`attach ${first}: Claude handles this Trove from now on.`);
+    expect(events()).toContain(`attach ${second}: Codex handles this Trove from now on.`);
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).agentInfo).toMatchObject({ id: 'codex', label: 'Codex', connected: true });
     run('detach');
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).agentInfo.connected).toBe(false);

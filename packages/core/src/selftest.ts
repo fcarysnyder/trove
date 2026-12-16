@@ -618,15 +618,18 @@ async function agentCase(temps: string[]) {
   assert.equal((await call(port, 'POST', '/api/agent', { id: 'cursor' })).status, 400);
   const codex = await call(port, 'POST', '/api/agent', { id: 'codex' });
   assert.deepEqual([codex.status, codex.body.id, codex.body.label, codex.body.connected], [200, 'codex', 'Codex', true]);
-  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codex.body, 'other'], '/api/source reflects it');
+  const { token, ...codexInfo } = codex.body; // the token is the attacher's own: the page never sees it
+  assert.match(token, /^\w{8}$/);
+  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codexInfo, 'other'], '/api/source reflects it');
   const anchor = { quote: 'Text', prefix: '', suffix: '', path: [], raw: '' };
   await call(port, 'POST', '/api/drafts', { path: 'a.md', drafts: [{ kind: 'change', note: 'n', anchor }] });
   const sent = (await call(port, 'POST', '/api/send', {})).body;
+  assert.match(readFileSync((await source()).eventsLog, 'utf8'), new RegExp(`^batch ${sent.id} for ${token}: `, 'm'), 'a batch names the agent it is for');
   const hash = sha(readFileSync(join(root, 'a.md'), 'utf8'));
   assert.equal((await call(port, 'POST', '/api/accept', { path: 'a.md', hash })).body.error, 'Codex is working on this file', 'BUSY names it');
   await call(port, 'POST', '/api/agent', { id: 'other', label: 'Cursor' });
   assert.equal((await call(port, 'POST', '/api/accept', { path: 'a.md', hash })).body.error, 'Cursor is working on this file', 'a label of its own');
-  const claude = (await call(port, 'POST', '/api/agent', { id: 'claude' })).body;
+  const { token: _, ...claude } = (await call(port, 'POST', '/api/agent', { id: 'claude' })).body;
   await app.close();
   ({ app, port } = await listen(opts));
   assert.deepEqual([(await source()).agentInfo, (await source()).agent], [{ ...claude, connected: false }, 'claude'],

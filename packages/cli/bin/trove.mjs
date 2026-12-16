@@ -208,11 +208,13 @@ async function main() {
       return;
     }
     try {
+      let token = '';
       if (command !== 'info') {
         const r = await call(port, 'POST', '/api/agent', { id: command === 'attach' ? values.agent : null });
         if (r.status !== 200) throw new Error(`port ${port} is not a Trove server`);
+        token = r.body?.token ?? '';
       }
-      console.log(command === 'detach' ? `detached from port ${port}` : await firstLine(port));
+      console.log(command === 'detach' ? `detached from port ${port}` : `${token ? `attached as ${token}; ` : ''}${await firstLine(port)}`);
     } catch (/** @type {any} */ error) {
       console.log(error.code === 'ECONNREFUSED' ? `nothing is serving on port ${port}: start one with trove serve, or pass the right --port` : `${command} failed: ${error.message}`);
       process.exitCode = 1;

@@ -136,7 +136,10 @@ export function createApp(o: AppOptions): App {
   // (POST /api/agent), cleared by `trove detach`. Connected while its process lives (presence.ts); one
   // whose process could not be found is connected until it detaches or this server stops, so an attach
   // saved by an earlier run (or an older Trove, which kept no pid) does not show as connected.
-  type Agent = { id: AgentId; label: string; at: string; pid?: number };
+  // token: given to each `trove attach`. Notices for the agent name it (`batch <id> for <token>:`), so an agent still
+  // streaming after another attached (Trove's terminal and a Claude desktop session, say) leaves them alone.
+  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string };
+  const to = () => (agent?.token ? ` for ${agent.token}` : '');
   const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent =>
     ({ id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}) });
   const serving = o.agent === undefined ? (process.env.CLAUDECODE ? 'claude' : null) : o.agent;
@@ -280,7 +283,7 @@ export function createApp(o: AppOptions): App {
     follow();
   }
   // Lines other routes append to the events log join the activity, stamped when this run first reads
-  // them; batch notices are left to the batches log, which says more.
+  // them; batch notices are left to the batches log, which says more, and attach notices to the attach entry.
   const size = (f: string) => { try { return statSync(f).size; } catch { return 0; } };
   let eventsAt = size(files.events);
   function follow() {
@@ -290,7 +293,7 @@ export function createApp(o: AppOptions): App {
     const tail = readFileSync(files.events).subarray(eventsAt);
     const end = tail.lastIndexOf(10) + 1; // a line still being written waits
     eventsAt += end;
-    for (const line of tail.subarray(0, end).toString('utf8').split('\n')) if (line && !/^(batch|message) /.test(line)) note('event', line);
+    for (const line of tail.subarray(0, end).toString('utf8').split('\n')) if (line && !/^(batch|message|attach) /.test(line)) note('event', line);
   }
 
   const port = () => { const a = server.address(); return a && typeof a === 'object' ? a.port : 0; };
@@ -561,7 +564,7 @@ export function createApp(o: AppOptions): App {
       resumed();
       saveDrafts(keep);
       // A notice, not the batch itself: a long line is cut short on its way to the agent.
-      const notice = `batch ${id}: ${items.length} ${items.length === 1 ? 'comment' : 'comments'} on ${sentPaths.size} ${sentPaths.size === 1 ? 'file' : 'files'}. Read it with: grep -F ${id} '${files.batches}'`;
+      const notice = `batch ${id}${to()}: ${items.length} ${items.length === 1 ? 'comment' : 'comments'} on ${sentPaths.size} ${sentPaths.size === 1 ? 'file' : 'files'}. Read it with: grep -F ${id} '${files.batches}'`;
       appendFileSync(files.events, `${notice}\n`);
       log(notice);
       return [200, { id, comments: items.length, files: sentPaths.size, locked: changed }];
@@ -574,7 +577,7 @@ export function createApp(o: AppOptions): App {
       const staged = rows.filter((f) => f.staged && !f.committed).length;
       if (!staged) return [400, { error: 'nothing staged' }];
       const id = randomUUID().slice(0, 8);
-      const notice = `pr ${id}: the review is done; commit the ${staged} staged ${staged === 1 ? 'file' : 'files'} and open a pull request.`;
+      const notice = `pr ${id}${to()}: the review is done; commit the ${staged} staged ${staged === 1 ? 'file' : 'files'} and open a pull request.`;
       appendFileSync(files.events, `${notice}\n`);
       log(notice);
       return [200, { id, files: staged }];
@@ -612,7 +615,7 @@ export function createApp(o: AppOptions): App {
       const e = note('message', '', { from, body: text.trim(), ...(re ? { re } : {}), ...(rels.length ? { paths: rels } : {}) });
       if (from === 'user') resumed();
       if (from === 'user' && !typed) {
-        const notice = `message ${e.id}: from the reviewer${re ? `, re ${re}` : ''}. Read it with: grep -F ${e.id} '${files.activity}'`;
+        const notice = `message ${e.id}${to()}: from the reviewer${re ? `, re ${re}` : ''}. Read it with: grep -F ${e.id} '${files.activity}'`;
         appendFileSync(files.events, `${notice}\n`);
         log(notice);
       }
@@ -713,13 +716,19 @@ export function createApp(o: AppOptions): App {
       if (id !== null && !Object.hasOwn(AGENT_LABELS, id)) return [400, { error: 'id is claude, codex, other or null' }];
       if (label !== undefined && (typeof label !== 'string' || label.length > 40)) return [400, { error: 'label is a short string' }];
       if (id === null && agent) note('detach', agent.label);
-      agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id));
+      agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id)), token: randomUUID().slice(0, 8) };
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
       flying.clear();
       saveState();
-      if (agent) note('attach', agent.label);
-      return [200, agentInfo()];
+      if (agent) {
+        note('attach', agent.label);
+        // Written before the new agent starts its `tail -n0`, so only agents already streaming read it.
+        const notice = `attach ${agent.token}: ${agent.label} handles this Trove from now on. An agent that attached as anything else stops streaming.`;
+        appendFileSync(files.events, `${notice}\n`);
+        log(notice);
+      }
+      return [200, { ...agentInfo(), ...(agent ? { token: agent.token } : {}) }];
     },
     'GET /api/git': () => [200, git()],
     // The same as running `git switch <branch>` by hand, no more: no stash, no discard. Git itself

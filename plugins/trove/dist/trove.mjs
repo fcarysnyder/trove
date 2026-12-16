@@ -1994,6 +1994,7 @@ function createApp(o) {
   const seen = new Set(saved.seen ?? []);
   const skipped = new Set(saved.skipped ?? []);
   const rejected = new Map(Object.entries(saved.rejected ?? {}));
+  const to = () => agent?.token ? ` for ${agent.token}` : "";
   const attached = (id, label, pid) => ({ id, label: label || AGENT_LABELS[id], at: (/* @__PURE__ */ new Date()).toISOString(), ...pid ? { pid } : {} });
   const serving = o.agent === void 0 ? process.env.CLAUDECODE ? "claude" : null : o.agent;
   let agent = serving ? attached(serving, void 0, agentAbove(process.pid, serving)) : saved.agent ?? null;
@@ -2177,7 +2178,7 @@ function createApp(o) {
     const tail = readFileSync3(files.events).subarray(eventsAt);
     const end = tail.lastIndexOf(10) + 1;
     eventsAt += end;
-    for (const line of tail.subarray(0, end).toString("utf8").split("\n")) if (line && !/^(batch|message) /.test(line)) note("event", line);
+    for (const line of tail.subarray(0, end).toString("utf8").split("\n")) if (line && !/^(batch|message|attach) /.test(line)) note("event", line);
   }
   const port = () => {
     const a = server.address();
@@ -2498,7 +2499,7 @@ function createApp(o) {
       note("batch", id, { id, at: sentAt, comments: items.length, explains: explains(items), paths: [...sentPaths], counts: counts(items) });
       resumed();
       saveDrafts(keep);
-      const notice = `batch ${id}: ${items.length} ${items.length === 1 ? "comment" : "comments"} on ${sentPaths.size} ${sentPaths.size === 1 ? "file" : "files"}. Read it with: grep -F ${id} '${files.batches}'`;
+      const notice = `batch ${id}${to()}: ${items.length} ${items.length === 1 ? "comment" : "comments"} on ${sentPaths.size} ${sentPaths.size === 1 ? "file" : "files"}. Read it with: grep -F ${id} '${files.batches}'`;
       appendFileSync(files.events, `${notice}
 `);
       log(notice);
@@ -2512,7 +2513,7 @@ function createApp(o) {
       const staged = rows.filter((f) => f.staged && !f.committed).length;
       if (!staged) return [400, { error: "nothing staged" }];
       const id = randomUUID().slice(0, 8);
-      const notice = `pr ${id}: the review is done; commit the ${staged} staged ${staged === 1 ? "file" : "files"} and open a pull request.`;
+      const notice = `pr ${id}${to()}: the review is done; commit the ${staged} staged ${staged === 1 ? "file" : "files"} and open a pull request.`;
       appendFileSync(files.events, `${notice}
 `);
       log(notice);
@@ -2551,7 +2552,7 @@ function createApp(o) {
       const e = note("message", "", { from, body: text.trim(), ...re2 ? { re: re2 } : {}, ...rels.length ? { paths: rels } : {} });
       if (from === "user") resumed();
       if (from === "user" && !typed) {
-        const notice = `message ${e.id}: from the reviewer${re2 ? `, re ${re2}` : ""}. Read it with: grep -F ${e.id} '${files.activity}'`;
+        const notice = `message ${e.id}${to()}: from the reviewer${re2 ? `, re ${re2}` : ""}. Read it with: grep -F ${e.id} '${files.activity}'`;
         appendFileSync(files.events, `${notice}
 `);
         log(notice);
@@ -2662,13 +2663,19 @@ function createApp(o) {
       if (id !== null && !Object.hasOwn(AGENT_LABELS, id)) return [400, { error: "id is claude, codex, other or null" }];
       if (label !== void 0 && (typeof label !== "string" || label.length > 40)) return [400, { error: "label is a short string" }];
       if (id === null && agent) note("detach", agent.label);
-      agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id));
+      agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id)), token: randomUUID().slice(0, 8) };
       attachedHere = id !== null;
       signal2 = { waiting: null, since: null };
       flying.clear();
       saveState();
-      if (agent) note("attach", agent.label);
-      return [200, agentInfo()];
+      if (agent) {
+        note("attach", agent.label);
+        const notice = `attach ${agent.token}: ${agent.label} handles this Trove from now on. An agent that attached as anything else stops streaming.`;
+        appendFileSync(files.events, `${notice}
+`);
+        log(notice);
+      }
+      return [200, { ...agentInfo(), ...agent ? { token: agent.token } : {} }];
     },
     "GET /api/git": () => [200, git()],
     // The same as running `git switch <branch>` by hand, no more: no stash, no discard. Git itself
@@ -3456,15 +3463,18 @@ async function agentCase(temps) {
   assert.equal((await call(port, "POST", "/api/agent", { id: "cursor" })).status, 400);
   const codex = await call(port, "POST", "/api/agent", { id: "codex" });
   assert.deepEqual([codex.status, codex.body.id, codex.body.label, codex.body.connected], [200, "codex", "Codex", true]);
-  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codex.body, "other"], "/api/source reflects it");
+  const { token, ...codexInfo } = codex.body;
+  assert.match(token, /^\w{8}$/);
+  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codexInfo, "other"], "/api/source reflects it");
   const anchor = { quote: "Text", prefix: "", suffix: "", path: [], raw: "" };
   await call(port, "POST", "/api/drafts", { path: "a.md", drafts: [{ kind: "change", note: "n", anchor }] });
   const sent = (await call(port, "POST", "/api/send", {})).body;
+  assert.match(readFileSync4((await source()).eventsLog, "utf8"), new RegExp(`^batch ${sent.id} for ${token}: `, "m"), "a batch names the agent it is for");
   const hash = sha(readFileSync4(join5(root, "a.md"), "utf8"));
   assert.equal((await call(port, "POST", "/api/accept", { path: "a.md", hash })).body.error, "Codex is working on this file", "BUSY names it");
   await call(port, "POST", "/api/agent", { id: "other", label: "Cursor" });
   assert.equal((await call(port, "POST", "/api/accept", { path: "a.md", hash })).body.error, "Cursor is working on this file", "a label of its own");
-  const claude = (await call(port, "POST", "/api/agent", { id: "claude" })).body;
+  const { token: _2, ...claude } = (await call(port, "POST", "/api/agent", { id: "claude" })).body;
   await app.close();
   ({ app, port } = await listen(opts));
   assert.deepEqual(
@@ -3932,11 +3942,13 @@ async function main() {
       return;
     }
     try {
+      let token = "";
       if (command !== "info") {
         const r = await call(port, "POST", "/api/agent", { id: command === "attach" ? values.agent : null });
         if (r.status !== 200) throw new Error(`port ${port} is not a Trove server`);
+        token = r.body?.token ?? "";
       }
-      console.log(command === "detach" ? `detached from port ${port}` : await firstLine(port));
+      console.log(command === "detach" ? `detached from port ${port}` : `${token ? `attached as ${token}; ` : ""}${await firstLine(port)}`);
     } catch (error) {
       console.log(error.code === "ECONNREFUSED" ? `nothing is serving on port ${port}: start one with trove serve, or pass the right --port` : `${command} failed: ${error.message}`);
       process.exitCode = 1;
