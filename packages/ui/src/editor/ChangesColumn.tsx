@@ -306,9 +306,10 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
       <div onPointerDown={drag} className="absolute inset-x-0 -top-px z-10 h-1.5 cursor-ns-resize hover:bg-ring/40" />
       <div className={cn('flex h-10 shrink-0 items-center gap-1.5 border-b pr-1.5 pl-3 text-xs', needs && 'bg-ring/10')}>
         <Dot needs={needs} live={connected || running} starting={!connected && running} />
-        <span className={cn('min-w-0 truncate', needs ? 'font-semibold text-ring' : 'text-foreground')}>{name} <span className={needs ? '' : 'text-muted-foreground'}>{state}</span></span>
+        <span className={cn('shrink-0', needs ? 'font-semibold text-ring' : 'text-foreground')}>{name} <span className={needs ? '' : 'text-muted-foreground'}>{state}</span></span>
         {took && <span className="shrink-0 text-muted-foreground tabular-nums">{took}</span>}
-        {detail && <span className="min-w-0 truncate text-muted-foreground">{detail}</span>}
+        {/* Who and what stay whole; the prompt itself is in the terminal below. */}
+        {detail && <span title={detail} className="min-w-0 flex-1 truncate text-muted-foreground">{detail}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {mode && <ModeMenu mode={mode} change={change}><Button variant="ghost" size="xs" className="gap-1 text-muted-foreground">{modeLabel(mode)}<ChevronDown /></Button></ModeMenu>}
           {running
