@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought';
-import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/components/ai-elements/confirmation';
+import { Confirmation, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/components/ai-elements/confirmation';
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from '@/components/ai-elements/conversation';
 import { QueueItem, QueueItemContent, QueueItemDescription, QueueItemIndicator, QueueList } from '@/components/ai-elements/queue';
 import { Shimmer } from '@/components/ai-elements/shimmer';
@@ -290,9 +290,9 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
             : ask.text && <p className="line-clamp-4 text-xs text-body [overflow-wrap:anywhere]">{ask.text}</p>}
         </ConfirmationRequest>
         {window.trove && <ConfirmationActions className="mt-1 self-start">
-          <ConfirmationAction variant="outline" size="xs" onClick={() => void openChat()}>
+          <Button variant="outline" size="xs" onClick={() => void openChat()}>
             <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : ask.kind === 'terminal' ? 'Open terminal' : 'Answer in chat'}
-          </ConfirmationAction>
+          </Button>
         </ConfirmationActions>}
       </Confirmation>
     </Event>
