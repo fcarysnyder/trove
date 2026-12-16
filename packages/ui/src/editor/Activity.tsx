@@ -39,12 +39,22 @@ const MODES: Record<AgentMode, string> = { bypass: 'Bypass', auto: 'Auto', ask: 
 /** The permission mode agents start with (desktop): the mode, and a menu that sets it for the next start. */
 export function useMode() {
   const bridge = window.trove;
-  const [mode, setMode] = useState<AgentMode | null>(null);
-  useEffect(() => { void bridge?.mode().then(setMode, () => {}); }, []);
-  const change = (m: AgentMode) => void bridge!.setMode(m).then(() => { setMode(m); toast(`${MODES[m]} from the next start`); }, (e: Error) => toast(e.message));
+  const mode = useStore((s) => s.agentMode);
+  useEffect(() => { void bridge?.mode().then((agentMode) => set({ agentMode }), () => {}); }, []);
+  const change = (m: AgentMode) => void bridge!.setMode(m).then(() => { set({ agentMode: m }); toast(`${MODES[m]} from the next start`); }, (e: Error) => toast(e.message));
   return [mode, change] as const;
 }
 export const modeLabel = (m: AgentMode) => MODES[m];
+/** Where agents start (desktop): read once, then kept current by main's broadcast, whoever changes it. */
+export function useTerminals() {
+  useEffect(() => {
+    const bridge = window.trove;
+    if (!bridge) return;
+    void bridge.terminals().then((terminals) => set({ terminals }), () => {});
+    return bridge.onTerminal((current) => set((s) => ({ terminals: s.terminals && { ...s.terminals, current } })));
+  }, []);
+  return useStore((s) => s.terminals);
+}
 export function ModeMenu({ mode, change, children }: { mode: AgentMode; change: (m: AgentMode) => void; children: ReactNode }) {
   return (
     <DropdownMenu>

@@ -397,6 +397,8 @@ export interface TroveBridge {
   terminals(): Promise<{ installed: TerminalApp[]; current: TerminalApp }>;
   /** Start agents in `t` from now on, in every window. Rejects when it is not installed. */
   setTerminal(t: TerminalApp): Promise<void>;
+  /** Each change of where agents start, from any window or the menu bar; returns the unsubscribe. */
+  onTerminal(cb: (t: TerminalApp) => void): () => void;
   /** The permission mode agents start with (app setting, default bypass), and setting it for the next start. */
   mode(): Promise<AgentMode>;
   setMode(m: AgentMode): Promise<void>;

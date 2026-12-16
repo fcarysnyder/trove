@@ -1,4 +1,4 @@
-import type { AgentTool, Anchor, BlockEdit, CommentKind, Draft, FileRow } from '@trove/core/types';
+import type { AgentTool, Anchor, TerminalApp, BlockEdit, CommentKind, Draft, FileRow } from '@trove/core/types';
 import { openError } from '@/lib/openError';
 import { ChevronDown, CircleAlert, MessageCircleQuestion, MessageSquare, Minus, PanelRightClose, Pencil, Square, SquareTerminal, Trash, Undo2, X } from 'lucide-react';
 import { Tabs } from 'radix-ui';
@@ -6,7 +6,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Kbd } from '@/components/ui/kbd';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -19,7 +19,7 @@ import { loadActivity, loadAll, open, revertEdit, saveDrafts, send, sendable, se
 import { Count, IconButton, InstallCommand, PathLabel, TAB, useElapsed } from './bits';
 import { get, set, useNames, useStore } from './store';
 import { showBlock, showPassage } from './doc/commands';
-import { ActivityFeed, modeLabel, ModeMenu, useMode, useUnread } from './Activity';
+import { ActivityFeed, modeLabel, ModeMenu, useMode, useTerminals, useUnread } from './Activity';
 import { turnsOf } from './turns';
 import { PathMenu } from './PathMenu';
 
@@ -207,10 +207,10 @@ function AgentStatus({ session }: { session: Session | null }) {
   const drawer = useStore((s) => s.drawer);
   const { name, state, needs, connected, running } = useAgentState(session);
   const bridge = window.trove;
-  const [app, setApp] = useState<string | null>(null);
+  const terms = useTerminals();
+  const app = terms && terms.current !== 'Trove' ? terms.current : null;
   // Where the agent waits: the app it runs in (the Claude desktop app, a terminal app), else the one agents start in.
   const host = source?.agentInfo?.app?.split('/').at(-1)?.replace(/\.app$/, '');
-  useEffect(() => { void bridge?.terminals().then((t) => setApp(t.current === 'Trove' ? null : t.current), () => {}); }, [needs]);
   const outside = needs && !running ? (host && host !== 'Trove' && host !== 'Electron' ? host : app) : null;
   const start = (tool: AgentTool) => {
     if (source) bridge!.open({ path: source.root, agent: tool, kind: source.kind }).catch(openError);
@@ -233,6 +233,13 @@ function AgentStatus({ session }: { session: Session | null }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top">
             {TOOLS.map(([tool, label]) => <DropdownMenuItem key={tool} onSelect={() => start(tool)}>{label}</DropdownMenuItem>)}
+            {terms && <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Start in</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={terms.current} onValueChange={(v) => void bridge.setTerminal(v as TerminalApp).catch((e: Error) => toast(e.message))}>
+                {terms.installed.map((t) => <DropdownMenuRadioItem key={t} value={t}>{t}</DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
+            </>}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -249,6 +256,7 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
   const { name, state, running, connected, detail } = useAgentState(session);
   const took = useElapsed(state === 'working' ? info?.since : null);
   const [mode, change] = useMode();
+  const terms = useTerminals();
   const [share, setShare] = useState(() => load('terminal-share', 0.5)); // of the column's height
   const [dragging, setDragging] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -302,7 +310,7 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
           {mode && <ModeMenu mode={mode} change={change}><Button variant="ghost" size="xs" className="gap-1 text-muted-foreground">{modeLabel(mode)}<ChevronDown /></Button></ModeMenu>}
           {running
             ? <Button variant="outline" size="xs" className="text-destructive hover:text-destructive" onClick={() => void window.trove!.pty.kill()}><Square className="fill-current" />Stop</Button>
-            : <Button variant="outline" size="xs" onClick={restart}>Start</Button>}
+            : <Button variant="outline" size="xs" onClick={restart}>{terms && terms.current !== 'Trove' ? 'Start here' : 'Start'}</Button>}
           {running
             ? <IconButton side="bottom" label="Hide terminal" tip={`Hide terminal (⌘J): ${name} keeps running`} onClick={hide}><Minus /></IconButton>
             : <IconButton side="bottom" label="Close terminal" onClick={onClose}><X /></IconButton>}

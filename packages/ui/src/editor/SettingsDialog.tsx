@@ -1,8 +1,8 @@
 // Settings for this source, shaped like Hyperion's site settings: a rail of categories, a pane of
-// rows under a sticky title, and nothing written until Save.
-import { DEFAULT_DOC_TYPES, type GitScope, type Settings, type Theme } from '@trove/core/types';
+// rows under a sticky title, and nothing written until Save. Agent holds the app's own settings (desktop only).
+import { AGENT_MODES, DEFAULT_DOC_TYPES, type AgentMode, type AgentSetup, type AgentTool, type GitScope, type Settings, type TerminalApp, type Theme } from '@trove/core/types';
 import { Settings as Gear, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -15,11 +15,18 @@ import { diffSettings, parseExclude, typeOn } from '@/lib/settings';
 import { plural } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { saveSettings } from './actions';
+import { modeLabel } from './Activity';
 import { IconButton } from './bits';
+import { ClaudeMark, OpenAIMark } from './brands';
 import { get, set, useFolder, useStore } from './store';
 
-const CATEGORIES = ['General', 'Documents', 'Source'] as const;
+const CATEGORIES = ['General', 'Documents', 'Source', 'Agent'] as const;
 type Category = (typeof CATEGORIES)[number];
+type Agent = { mode: AgentMode; terminal: TerminalApp };
+const PLUGIN_TOOLS = [
+  { tool: 'claude', name: 'Claude Code', short: 'Claude', Mark: ClaudeMark },
+  { tool: 'codex', name: 'Codex', short: 'Codex', Mark: OpenAIMark },
+] as const;
 
 export function SettingsDialog() {
   const open = useStore((s) => s.settingsOpen);
@@ -61,14 +68,43 @@ function Body() {
   const [draft, setDraft] = useState<Settings>(() => get().settings);
   const [exclude, setExclude] = useState(() => get().settings.exclude.join('\n'));
   const [saving, setSaving] = useState(false);
+  const bridge = window.trove;
+  const [installed, setInstalled] = useState<TerminalApp[]>([]);
+  const [agentSaved, setAgentSaved] = useState<Agent | null>(null);
+  const [agent, setAgent] = useState<Agent | null>(null);
+  // The Trove plugin, as the Connect dialog's step 2 reads and adds it; adding applies at once, not on Save.
+  const [setup, setSetup] = useState<Record<AgentTool, AgentSetup> | null>(null);
+  const [adding, setAdding] = useState<AgentTool | null>(null);
+  const codex = source?.agentInfo?.id === 'codex' || get().recents.find((r) => r.path === source?.root)?.agent === 'codex';
+  const addPlugin = (tool: AgentTool) => {
+    setAdding(tool);
+    bridge!.installPlugin(tool)
+      .then(() => bridge!.agents().then(setSetup))
+      .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e)))
+      .finally(() => setAdding(null));
+  };
+  useEffect(() => {
+    if (!bridge) return;
+    void bridge.agents().then(setSetup, () => {});
+    void Promise.all([bridge.mode(), bridge.terminals()]).then(([mode, t]) => {
+      const a = { mode, terminal: t.current };
+      setInstalled(t.installed); setAgentSaved(a); setAgent(a);
+    }, () => {});
+  }, []);
   const full = { ...draft, exclude: parseExclude(exclude) };
-  const { patch, changes } = diffSettings(saved, full);
+  const diff = diffSettings(saved, full);
+  const { patch } = diff;
+  const agentChanged = { mode: !!agent && agent.mode !== agentSaved?.mode, terminal: !!agent && agent.terminal !== agentSaved?.terminal };
+  const changes = diff.changes + Number(agentChanged.mode) + Number(agentChanged.terminal);
   const edit = (p: Partial<Settings>) => setDraft((d) => ({ ...d, ...p }));
-  const clear = () => { setDraft(saved); setExclude(saved.exclude.join('\n')); };
+  const editAgent = (p: Partial<Agent>) => setAgent((a) => a && { ...a, ...p });
+  const clear = () => { setDraft(saved); setExclude(saved.exclude.join('\n')); setAgent(agentSaved); };
   const save = async () => {
     setSaving(true);
     try {
-      await saveSettings(patch);
+      if (agentChanged.terminal) await bridge!.setTerminal(agent!.terminal);
+      if (agentChanged.mode) { await bridge!.setMode(agent!.mode); set({ agentMode: agent!.mode }); }
+      if (diff.changes) await saveSettings(patch);
       set({ settingsOpen: false });
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -133,6 +169,41 @@ function Body() {
         <Fact label="Review state" value={source?.stateDir ?? null} />
       </>
     ),
+    Agent: (
+      <>
+        <Row label="Trove plugin">
+          <div className="flex flex-col items-end gap-2">
+            {PLUGIN_TOOLS.filter((t) => t.tool === 'claude' || codex).map(({ tool, name, short, Mark }) => {
+              const s = setup?.[tool];
+              return s === 'ready' ? <span key={tool} className="flex items-center gap-2 text-sm text-foreground"><Mark className="size-4" />Installed</span>
+                : s === 'missing' ? <span key={tool} className="text-sm text-muted-foreground">{`${name} not installed`}</span>
+                : s === 'old' ? <span key={tool} className="text-sm text-muted-foreground">Update Codex to add plugins</span>
+                : (
+                  <Button key={tool} variant="outline" disabled={s !== 'plugin' || !!adding} onClick={() => addPlugin(tool)}>
+                    <Mark className="size-4" />{!s ? 'Checking…' : adding === tool ? 'Adding…' : `Add to ${short}`}
+                  </Button>
+                );
+            })}
+          </div>
+        </Row>
+        {agent && (
+          <>
+            <Row label="Start in" htmlFor="set-terminal">
+              <Select value={agent.terminal} onValueChange={(v) => editAgent({ terminal: v as TerminalApp })}>
+                <SelectTrigger id="set-terminal" size="default" className="w-[160px]"><SelectValue /></SelectTrigger>
+                <SelectContent>{installed.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+              </Select>
+            </Row>
+            <Row label="Permission mode" htmlFor="set-mode">
+              <Select value={agent.mode} onValueChange={(v) => editAgent({ mode: v as AgentMode })}>
+                <SelectTrigger id="set-mode" size="default" className="w-[160px]"><SelectValue /></SelectTrigger>
+                <SelectContent>{AGENT_MODES.map((m) => <SelectItem key={m} value={m}>{modeLabel(m)}</SelectItem>)}</SelectContent>
+              </Select>
+            </Row>
+          </>
+        )}
+      </>
+    ),
   };
 
   return (
@@ -140,7 +211,7 @@ function Body() {
       <aside className="flex w-[216px] shrink-0 flex-col gap-2.5 bg-card p-2.5">
         <div className="flex h-8 items-center gap-2 px-1.5 font-semibold text-foreground"><Gear className="size-4" aria-hidden />Settings</div>
         <nav aria-label="Settings categories" className="flex flex-col gap-0.5">
-          {CATEGORIES.map((c) => (
+          {CATEGORIES.filter((c) => c !== 'Agent' || bridge).map((c) => (
             <Button key={c} variant="ghost" size="default" aria-current={c === category ? 'page' : undefined} onClick={() => setCategory(c)}
               className={cn('w-full justify-start px-2', c === category && 'bg-accent text-foreground')}>
               {c}
