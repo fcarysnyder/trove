@@ -1,6 +1,6 @@
 // One small store for the editor. Actions (actions.ts) read and write it directly, so the 2s poll
 // always sees the latest state; components subscribe to slices with useStore.
-import type { Activity, Anchor, BlockEdit, CommentKind, Draft, FileResponse, FileRow, GitInfo, Question, Recent, Settings, SourceInfo, UnsavedEdit, VersionBy } from '@trove/core/types';
+import type { Activity, AgentMode, Anchor, BlockEdit, CommentKind, Draft, FileResponse, FileRow, GitInfo, Question, Recent, Settings, SourceInfo, UnsavedEdit, VersionBy } from '@trove/core/types';
 import { AGENT_LABELS, DEFAULT_SETTINGS } from '@trove/core/types';
 import type { AnchorHit } from '@trove/core/anchor';
 import { useSyncExternalStore } from 'react';
@@ -76,6 +76,7 @@ export interface State {
   rejecting: boolean; // the open file's Reject confirm is showing
   closedDirs: string[];
   settingsOpen: boolean;
+  agentMode: AgentMode | null; // the permission mode agents start with (desktop); null until read
   unsaved: Record<string, UnsavedEdit>; // a folder's unsaved edits by path, kept by the server (unsaved.json)
   view: View | null;
   conflict: { text: string; hash: string; at: string | null } | null; // Save found the file changed on disk: the agent's text, its hash, when
@@ -127,6 +128,7 @@ let state: State = {
   rejecting: false,
   closedDirs: [],
   settingsOpen: false,
+  agentMode: null,
   unsaved: {},
   view: null,
   conflict: null,

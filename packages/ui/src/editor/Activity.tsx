@@ -39,9 +39,9 @@ const MODES: Record<AgentMode, string> = { bypass: 'Bypass', auto: 'Auto', ask: 
 /** The permission mode agents start with (desktop): the mode, and a menu that sets it for the next start. */
 export function useMode() {
   const bridge = window.trove;
-  const [mode, setMode] = useState<AgentMode | null>(null);
-  useEffect(() => { void bridge?.mode().then(setMode, () => {}); }, []);
-  const change = (m: AgentMode) => void bridge!.setMode(m).then(() => { setMode(m); toast(`${MODES[m]} from the next start`); }, (e: Error) => toast(e.message));
+  const mode = useStore((s) => s.agentMode);
+  useEffect(() => { void bridge?.mode().then((agentMode) => set({ agentMode }), () => {}); }, []);
+  const change = (m: AgentMode) => void bridge!.setMode(m).then(() => { set({ agentMode: m }); toast(`${MODES[m]} from the next start`); }, (e: Error) => toast(e.message));
   return [mode, change] as const;
 }
 export const modeLabel = (m: AgentMode) => MODES[m];
