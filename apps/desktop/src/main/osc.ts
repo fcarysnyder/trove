@@ -33,7 +33,7 @@ const CODES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\
  * ponytail: reads the stream, not a rendered screen, so a redraw that moves the cursor up can leave old lines in;
  * render with @xterm/headless if that shows.
  */
-export function screenText(raw: string, n = 10): string {
+export function screenText(raw: string, n = 14): string {
   return raw.replace(MOVE, ' ').replace(CODES, '').split(/\r?\n|\r/).map((l) => l.replace(/\s+/g, ' ').trim())
     .filter((l) => l && !/^[─━═╭╮╰╯│┃\s]+$/.test(l)).slice(-n).join('\n');
 }
@@ -44,3 +44,10 @@ export function quiet(ms: number, fire: () => void): { poke: () => void; stop: (
   const stop = () => clearTimeout(timer);
   return { poke: () => { stop(); timer = setTimeout(fire, ms); }, stop };
 }
+
+// What the terminal sends on its own rather than the user typing: focus in and out (CSI I / O, once the agent asks for
+// focus events), and its answers to the agent's queries (device attributes, cursor position, keyboard protocol, version).
+const REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>=]?[\d;]*[cRun]|\x1bP[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+
+/** Whether `data` written to the pty is only the terminal's own replies, not a keystroke. */
+export const isReply = (data: string) => REPLY.test(data);

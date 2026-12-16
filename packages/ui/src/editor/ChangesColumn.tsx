@@ -194,7 +194,7 @@ function useAgentState(session: Session | null) {
     : !connected ? 'starting'
     : info?.since ? 'working' : 'connected';
   const name = !connected && session ? TOOLS.find(([t]) => t === session.tool)![1] : n.Agent;
-  return { name, state, needs, connected, running, detail: needs ? info?.waitingText : undefined };
+  return { name, state, needs, connected, running, detail: needs && needs !== 'terminal' ? info?.waitingText : undefined }; // the terminal's screen is right below
 }
 
 const Dot = ({ needs, live, starting }: { needs: unknown; live: boolean; starting?: boolean }) => (

@@ -10,7 +10,7 @@ import { AGENT_MODES, attachCommand, call, DEFAULT_DOC_TYPES, inGit, PLUGIN_COMM
 import { randomUUID } from 'node:crypto';
 import type { IPty } from 'node-pty';
 import { checkForUpdate, installUpdate, updateState, watchForUpdates } from './update';
-import { osc9, osc9Kind, quiet, screenText } from './osc';
+import { isReply, osc9, osc9Kind, quiet, screenText } from './osc';
 
 const uiDir = join(import.meta.dirname, '../ui'); // out/main -> out/ui, however Electron was launched
 const startHtml = join(uiDir, 'start.html');
@@ -22,7 +22,7 @@ const frame = process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const
 
 interface SourceWindow { win: BrowserWindow; core: App; path: string; root: string; port: number; kind: SourceKind; pty: Pty | null }
 /** The window's agent terminal: running while `exitCode` is null; after exit it stays for its tail. */
-interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null; typed?: () => void }
+interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null; typed?: (data: string) => void }
 const sources = new Set<SourceWindow>();
 let startWin: BrowserWindow | null = null;
 
@@ -359,7 +359,7 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     shown = text;
     void call(s.port, 'POST', '/api/signal', { kind: 'terminal', text }).then((r) => { if (r.status === 202) { done = true; hush.stop(); } }, () => {});
   });
-  session.typed = () => { if (shown && !done) { shown = ''; void begin(); } };
+  session.typed = (data) => { if (shown && !done && !isReply(data)) { shown = ''; void begin(); } }; // the user's keys, not the terminal's answers
   proc.onData((d) => {
     // Signed out: Claude Code says to run /login and then sits there. Tell the page (at most every 30s, as the screen redraws).
     if (Date.now() - loginAt > 30_000 && SIGNED_OUT.test(d.replace(ANSI, ''))) {
@@ -779,7 +779,7 @@ ipcMain.handle('trove:pty:start', (e, tool: unknown, cols: unknown, rows: unknow
 });
 ipcMain.on('trove:pty:write', (e, data: unknown) => {
   const p = own(e)?.pty;
-  if (typeof data === 'string' && p?.exitCode === null) { p.typed?.(); p.proc.write(data); }
+  if (typeof data === 'string' && p?.exitCode === null) { p.typed?.(data); p.proc.write(data); }
 });
 ipcMain.on('trove:pty:resize', (e, cols: unknown, rows: unknown) => {
   const p = own(e)?.pty;

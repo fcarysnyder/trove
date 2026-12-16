@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { osc9, osc9Kind, quiet, screenText } from './osc';
+import { isReply, osc9, osc9Kind, quiet, screenText } from './osc';
 
 test('osc9 finds notifications, ended by BEL or ST, and passes over progress and other output', () => {
   expect(osc9('a\x1b]9;Approval requested: ls\x07b\x1b]9;Agent turn complete\x1b\\c\x1b]9;4;1;50\x07\x1b]0;title\x07')).toEqual({
@@ -47,4 +47,11 @@ test('screenText reads a pre-hook screen out of the raw output, and quiet fires 
   vi.advanceTimersByTime(5000);
   expect(fire).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
+});
+
+test('isReply tells the terminal answering the agent from the user typing', () => {
+  for (const d of ['\x1b[I', '\x1b[O', '\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[12;40R', '\x1b[?0u', '\x1bP>|xterm.js(6.0.0)\x1b\\', '\x1b[?1;2c\x1b[I'])
+    expect(isReply(d), JSON.stringify(d)).toBe(true);
+  for (const d of ['\r', '1', 'y', '\x1b', '\x1b[A', '\x1b[B', '\x1b[200~text\x1b[201~', '\x03'])
+    expect(isReply(d), JSON.stringify(d)).toBe(false);
 });
