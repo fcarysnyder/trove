@@ -77,6 +77,11 @@ it('shows a sign-out as its own event', () => {
   expect(after.map((x) => x.type === 'divider' && x.text)).toEqual(['Claude was signed out', 'Claude connected to Trove']);
 });
 
+it('names a pull request notice, addressed to an agent or not', () => {
+  const rows = turnsOf([e('event', 'pr 1a2b3c4d: the review is done'), e('prompt', 'hi'), e('event', 'pr 5e6f7a8b for 9c0d1e2f: the review is done')]);
+  expect(rows.filter((x) => x.type === 'divider').map((x) => x.type === 'divider' && x.text)).toEqual(['Asked for a pull request', 'Asked for a pull request']);
+});
+
 it('gives a notification-woken turn to its batch, not the notice', () => {
   const list = turns(e('batch', 'b', { comments: 1, paths: ['docs/a.md'] }), e('prompt', '<task-notification>\n<task-id>x</task-id>'), e('step', 'docs/a.md', { tool: 'Edit' }), e('end', '', { from: 'agent', body: 'Done.' }));
   expect(list.map((t) => [t.source, t.title, t.state])).toEqual([['comment', '1 comment on a.md', 'done']]);

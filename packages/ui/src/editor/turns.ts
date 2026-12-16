@@ -119,7 +119,7 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       if (setting) setting.who = e.text; // the setup row says so when it ends
       else { divider(e, `${e.text} connected to Trove`); (out.at(-1) as Divider).link = 'connected'; }
     }
-    else if (e.kind === 'event') divider(e, /^pr \w+:/.test(e.text) ? 'Asked for a pull request' : e.text);
+    else if (e.kind === 'event') divider(e, /^pr \w+(?: for \w+)?:/.test(e.text) ? 'Asked for a pull request' : e.text);
   }
   return out;
 }
