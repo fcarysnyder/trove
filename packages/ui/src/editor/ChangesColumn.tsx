@@ -44,10 +44,13 @@ function useSession() {
   return [session, close] as const;
 }
 
-/** What the agent waits on the user for that needs them now: a permission prompt, a question or a sign-in (POST /api/signal). */
+/**
+ * What the agent waits on the user for that needs them now: a permission prompt, a question, a sign-in, or a screen of
+ * its own in the terminal (POST /api/signal).
+ */
 export const useNeedsYou = () => useStore((s) => {
   const w = s.source?.agentInfo?.waiting;
-  return w === 'permission' || w === 'question' || w === 'login' ? w : null;
+  return w === 'permission' || w === 'question' || w === 'login' || w === 'terminal' ? w : null;
 });
 
 export function ChangesColumn() {
@@ -277,7 +280,7 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
   const typed = (d: string) => {
     if (d === '\x1b') void api('turn', { event: 'cancel', text: '' }).catch(() => {}); // Esc: a tool call in flight will not report back
     const w = info?.waiting;
-    if (!w || w === 'login' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
+    if (!w || w === 'login' || w === 'terminal' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
     answered.current = info.since;
     void api('signal', { kind: 'working' }).catch(() => {});
     if (auto.current) { auto.current = false; set({ drawer: false }); }

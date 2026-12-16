@@ -252,7 +252,7 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
   const q = useStore((s) => s.question);
   const [gone, setGone] = useState(() => load('ask-dismissed', ''));
   const last = items.findLast((x): x is Turn => x.type === 'turn' && x.source !== 'edit');
-  const live = info?.waiting === 'permission' || info?.waiting === 'question' ? info.waiting : null;
+  const live = info?.waiting === 'permission' || info?.waiting === 'question' || info?.waiting === 'terminal' ? info.waiting : null;
   const ended = last?.state === 'done' && info?.connected && info.waiting !== 'permission' ? askedIn(last.result) : ''; // not an old session's
   const turn = last ? `t:${last.id}:${last.endedAt ?? ''}` : ''; // what dismissing hides: an ask and the turn it ended stay hidden together
   const ask = live ? { id: `live:${info!.since}`, kind: live, text: info!.waitingText ?? '', at: info!.since ?? '' }
@@ -261,11 +261,11 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
     : null;
   if (!ask || ask.id === gone) return null;
   const dismiss = () => { setGone(ask.id); save('ask-dismissed', ask.id); if (q) void dismissQuestion(); };
-  const Icon = ask.kind === 'permission' ? ShieldQuestion : MessageCircleQuestion;
+  const Icon = ask.kind === 'permission' ? ShieldQuestion : ask.kind === 'terminal' ? SquareTerminal : MessageCircleQuestion;
   const [tool, ...rest] = ask.text.split('\n'); // a permission: the tool, then what it would do
   const wants = rest.join('\n').trim();
   const asks = ask.kind === 'question' ? ask.text.split('\n').filter((l) => l.trim()) : []; // AskUserQuestion's questions, one a line
-  const title = ask.kind === 'permission' ? `${n.Agent} needs permission` : ask.kind === 'reply' ? `${n.Agent} replied` : asks.length > 1 ? `${n.Agent} has ${asks.length} questions` : `${n.Agent} has a question`;
+  const title = ask.kind === 'permission' ? `${n.Agent} needs permission` : ask.kind === 'terminal' ? `${n.Agent} is waiting in the terminal` : ask.kind === 'reply' ? `${n.Agent} replied` : asks.length > 1 ? `${n.Agent} has ${asks.length} questions` : `${n.Agent} has a question`;
   return (
     <Event id="ask" node={<span className={cn(NODE, TONES.needs)}><Icon aria-hidden /></span>}>
       {/* Approval is asked in the agent's terminal, so the one action opens it. */}
@@ -278,7 +278,8 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
           {!live && <IconButton label="Dismiss" className="-my-1 -mr-1 size-6 [&_svg]:size-3.5" onClick={dismiss}><X /></IconButton>}
         </div>
         <ConfirmationRequest>
-          {ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
+          {ask.kind === 'terminal' ? <pre className="line-clamp-10 rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{ask.text}</pre>
+            : ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
               <p>{VERBS[tool!] ?? tool}</p>
               <pre className="line-clamp-6 rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{wants}</pre>
             </div>
@@ -287,7 +288,7 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
         </ConfirmationRequest>
         {window.trove && <ConfirmationActions className="mt-1 self-start">
           <ConfirmationAction variant="outline" size="sm" onClick={() => void openChat()}>
-            <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : 'Answer in chat'}
+            <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : ask.kind === 'terminal' ? 'Open terminal' : 'Answer in chat'}
           </ConfirmationAction>
         </ConfirmationActions>}
       </Confirmation>

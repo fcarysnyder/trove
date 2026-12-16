@@ -22,3 +22,25 @@ export function osc9(chunk: string, carry = ''): { texts: string[]; carry: strin
 // ponytail: told apart by wording (Codex's "Approval requested: …", "Codex wants to edit …", Claude's "… needs your
 // permission …"); everything else is a finished turn. Codex's hooks.json would say it outright, if this misreads.
 export const osc9Kind = (text: string) => (/approval|permission|wants to/i.test(text) ? 'permission' : 'idle');
+
+// A screen the agent waits on before its hooks run (folder trust, the bypass warning, MCP approval, sign-in): nothing
+// reports it, so the terminal's own output is all there is. Claude Code places each word with a cursor move (CSI G).
+const MOVE = /\x1b\[\d*[CG]/g;
+const CODES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b[^[\]]/g;
+
+/**
+ * The last `n` lines with text in `raw`, the terminal's recent output, escapes and rules dropped: what its screen asks.
+ * ponytail: reads the stream, not a rendered screen, so a redraw that moves the cursor up can leave old lines in;
+ * render with @xterm/headless if that shows.
+ */
+export function screenText(raw: string, n = 10): string {
+  return raw.replace(MOVE, ' ').replace(CODES, '').split(/\r?\n|\r/).map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter((l) => l && !/^[─━═╭╮╰╯│┃\s]+$/.test(l)).slice(-n).join('\n');
+}
+
+/** Calls `fire` once output has stopped for `ms`; every `poke` (new output) starts the wait over. */
+export function quiet(ms: number, fire: () => void): { poke: () => void; stop: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => clearTimeout(timer);
+  return { poke: () => { stop(); timer = setTimeout(fire, ms); }, stop };
+}
