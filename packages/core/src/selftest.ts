@@ -718,6 +718,13 @@ async function agentCase(temps: string[]) {
   assert.equal(await last(), 'here', 'the attached session is in');
   await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'no session' });
   assert.equal(await last(), 'no session', 'a report without a session (an older plugin) still counts');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found, no session', found: true });
+  assert.equal(await last(), 'no session', 'a session that found this server by its folder counts only with its session');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found', session: 's-attached', found: true });
+  assert.equal(await last(), 'found', 'and does when it is the attached one');
+  await call(port, 'POST', '/api/agent', { id: null });
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found, none attached', session: 's-attached', found: true });
+  assert.notEqual(await last(), 'found, none attached', 'with no agent attached, a found session is not in Activity');
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

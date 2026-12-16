@@ -1999,7 +1999,8 @@ function createApp(o) {
   const serving = o.agent === void 0 ? process.env.CLAUDECODE ? "claude" : null : o.agent;
   let agent = serving ? { ...attached(serving, void 0, agentAbove(process.pid, serving)), ...process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {} } : saved.agent ?? null;
   const foreign = /* @__PURE__ */ new Map();
-  const ours = (session, req) => {
+  const ours = (session, req, found) => {
+    if (found === true && (!agent?.session || typeof session !== "string" || !session)) return false;
     if (!agent?.session || typeof session !== "string" || !session || session === agent.session) return true;
     let other = foreign.get(session);
     if (other === void 0) {
@@ -2610,9 +2611,9 @@ function createApp(o) {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session }, req) => {
+    "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session, found }, req) => {
       if (!["permission", "question", "idle", "login", "working"].includes(kind)) return [400, { error: "kind is permission, question, idle, login or working" }];
-      if (!ours(session, req)) return [202, agentInfo()];
+      if (!ours(session, req, found)) return [202, agentInfo()];
       if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
       if (end === true) {
         flying.clear();
@@ -2626,8 +2627,8 @@ function createApp(o) {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use, session }, req) => {
-      if (!ours(session, req)) return [202, agentInfo()];
+    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use, session, found }, req) => {
+      if (!ours(session, req, found)) return [202, agentInfo()];
       const count = (n) => n === void 0 || Number.isInteger(n) && n >= 0;
       if (!["prompt", "step", "start", "cancel"].includes(event) || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string" || use !== void 0 && typeof use !== "string")
         return [400, { error: "event is prompt, step, start or cancel, text a string, a tool on start, added and removed counts, failed a boolean, error, agent and use strings" }];
@@ -3586,6 +3587,13 @@ async function agentCase(temps) {
   assert.equal(await last(), "here", "the attached session is in");
   await call(port, "POST", "/api/turn", { event: "prompt", text: "no session" });
   assert.equal(await last(), "no session", "a report without a session (an older plugin) still counts");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "found, no session", found: true });
+  assert.equal(await last(), "no session", "a session that found this server by its folder counts only with its session");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "found", session: "s-attached", found: true });
+  assert.equal(await last(), "found", "and does when it is the attached one");
+  await call(port, "POST", "/api/agent", { id: null });
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "found, none attached", session: "s-attached", found: true });
+  assert.notEqual(await last(), "found, none attached", "with no agent attached, a found session is not in Activity");
   await app.close();
   ({ app, port } = await listen({ root, agent: "claude" }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ["Claude", true], "the serving agent is attached");
@@ -3868,9 +3876,11 @@ async function signal(kind, values) {
     input.notification_type
   ] : kind === "permission" && input.tool_name === "AskUserQuestion" ? "question" : kind;
   if (!["permission", "question", "idle", "working", "prompt", "tool", "step", "step-failed", "failed"].includes(what ?? "")) return;
-  const port = Number(values.port) || Number(process.env.TROVE_PORT);
+  const pinned = Number(values.port) || Number(process.env.TROVE_PORT);
+  const root = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === "string" ? input.cwd : "");
+  const port = pinned || (root ? (await running(root).catch(() => null))?.port : 0);
   if (!port) return;
-  const post = (path, body) => call(port, "POST", path, { ...body, ...typeof input.session_id === "string" ? { session: input.session_id } : {} });
+  const post = (path, body) => call(port, "POST", path, { ...body, ...typeof input.session_id === "string" ? { session: input.session_id } : {}, ...pinned ? {} : { found: true } });
   if (what === "step") {
     const step = stepOf(input);
     if (step) await post("/api/turn", step);

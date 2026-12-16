@@ -151,7 +151,10 @@ export function createApp(o: AppOptions): App {
   // Sessions found not to be the attached agent's process, so each is looked up once. A session that is turns out to be
   // the same process after a /clear, and becomes the attached session.
   const foreign = new Map<string, boolean>();
-  const ours = (session: unknown, req: IncomingMessage | undefined) => {
+  // found: the report came from a session that looked this server up by its folder rather than being started by it, so
+  // it counts only as the attached session; without an attached session there is nothing to match it to.
+  const ours = (session: unknown, req: IncomingMessage | undefined, found?: unknown) => {
+    if (found === true && (!agent?.session || typeof session !== 'string' || !session)) return false;
     if (!agent?.session || typeof session !== 'string' || !session || session === agent.session) return true;
     let other = foreign.get(session);
     if (other === undefined) {
@@ -674,9 +677,9 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session }, req) => {
+    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session, found }, req) => {
       if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
-      if (!ours(session, req)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
+      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
         flying.clear();
@@ -690,8 +693,8 @@ export function createApp(o: AppOptions): App {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use, session }, req) => {
-      if (!ours(session, req)) return [202, agentInfo()]; // another session in this folder: not in Activity
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use, session, found }, req) => {
+      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not in Activity
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
       if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
         || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string') || (use !== undefined && typeof use !== 'string'))

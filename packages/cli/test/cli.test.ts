@@ -76,6 +76,11 @@ test('the bundle builds, serves a repository and prints the done command', async
       expect((await waiting()).waiting).toBe(null);
       hook('permission', { tool_name: 'Bash', session_id: 's-mine' });
       expect((await waiting()).waiting).toBe('permission');
+      // A session outside Trove's terminal (no TROVE_PORT) finds the server by its folder, and counts if it is the attached one.
+      hook('idle', { session_id: 's-other' }, false);
+      expect((await waiting()).waiting).toBe('permission');
+      hook('idle', { session_id: 's-mine' }, false);
+      expect((await waiting()).waiting).toBe('idle');
     }
     const again = spawnSync(process.execPath, [bundle, 'serve', '--root', root, '--port', '0'], { encoding: 'utf8' });
     expect(again.stdout.trim()).toBe(`Trove is already serving this repository at http://127.0.0.1:${port} (trove serve).\n`

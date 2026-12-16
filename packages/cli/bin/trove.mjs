@@ -117,11 +117,15 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   // AskUserQuestion's prompt is a question, not a permission.
   const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind === 'permission' && input.tool_name === 'AskUserQuestion' ? 'question' : kind;
   if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
-  const port = Number(values.port) || Number(process.env.TROVE_PORT);
+  // Trove's own terminal names its server; any other session (a terminal app, the Claude desktop app) finds the one
+  // serving its folder, and the server keeps only the session that attached (found).
+  const pinned = Number(values.port) || Number(process.env.TROVE_PORT);
+  const root = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === 'string' ? input.cwd : '');
+  const port = pinned || (root ? (await running(root).catch(() => null))?.port : 0);
   if (!port) return;
   // session: which Claude session this is, so the server keeps to the one attached and drops other sessions in the folder.
   const post = (/** @type {string} */ path, /** @type {object} */ body) =>
-    call(port, 'POST', path, { ...body, ...(typeof input.session_id === 'string' ? { session: input.session_id } : {}) });
+    call(port, 'POST', path, { ...body, ...(typeof input.session_id === 'string' ? { session: input.session_id } : {}), ...(pinned ? {} : { found: true }) });
   if (what === 'step') { const step = stepOf(input); if (step) await post('/api/turn', step); return; }
   if (what === 'tool') { const step = stepOf(input); if (step) await post('/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
   if (what === 'step-failed') {
