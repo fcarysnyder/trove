@@ -740,6 +740,16 @@ async function agentCase(temps: string[]) {
   assert.equal((await source()).agentInfo.now?.[0]?.tool, 'Compact', 'a compaction shows while it runs');
   await call(port, 'POST', '/api/turn', { event: 'step', tool: 'Compact', text: 'automatic', use: 'compact:s1' });
   assert.equal((await source()).agentInfo.now, undefined, 'and ends as a step');
+  // The desktop's terminal: after a start and before the hooks report, a screen of the agent's own waits on the user.
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'terminal', text: 'Trust this folder?' })).status, 202, 'the hooks have reported, so not');
+  await signal({ kind: 'working', start: 's-pty' });
+  assert.deepEqual(await signal({ kind: 'terminal', text: ' Trust this folder?\n❯ Yes ' }).then((i) => [i.waiting, i.waitingText]), ['terminal', 'Trust this folder?\n❯ Yes']);
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'Elsewhere', session: 's-other' });
+  assert.equal((await source()).agentInfo.waiting, 'terminal', 'another session reporting says nothing about this screen');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'Start', session: 's-pty' });
+  assert.equal((await source()).agentInfo.waiting, null, 'the started session reported, though not the attached one: the screen was answered');
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'terminal', text: 'x' })).status, 202, 'and the terminal stays quiet after');
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

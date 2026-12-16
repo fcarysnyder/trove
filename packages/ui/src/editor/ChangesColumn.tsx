@@ -44,10 +44,13 @@ function useSession() {
   return [session, close] as const;
 }
 
-/** What the agent waits on the user for that needs them now: a permission prompt, a question or a sign-in (POST /api/signal). */
+/**
+ * What the agent waits on the user for that needs them now: a permission prompt, a question, a sign-in, or a screen of
+ * its own in the terminal (POST /api/signal).
+ */
 export const useNeedsYou = () => useStore((s) => {
   const w = s.source?.agentInfo?.waiting;
-  return w === 'permission' || w === 'question' || w === 'login' ? w : null;
+  return w === 'permission' || w === 'question' || w === 'login' || w === 'terminal' ? w : null;
 });
 
 export function ChangesColumn() {
@@ -191,7 +194,7 @@ function useAgentState(session: Session | null) {
     : !connected ? 'starting'
     : info?.since ? 'working' : 'connected';
   const name = !connected && session ? TOOLS.find(([t]) => t === session.tool)![1] : n.Agent;
-  return { name, state, needs, connected, running, detail: needs ? info?.waitingText : undefined };
+  return { name, state, needs, connected, running, detail: needs && needs !== 'terminal' ? info?.waitingText : undefined }; // the terminal's screen is right below
 }
 
 const Dot = ({ needs, live, starting }: { needs: unknown; live: boolean; starting?: boolean }) => (
@@ -277,7 +280,7 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
   const typed = (d: string) => {
     if (d === '\x1b') void api('turn', { event: 'cancel', text: '' }).catch(() => {}); // Esc: a tool call in flight will not report back
     const w = info?.waiting;
-    if (!w || w === 'login' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
+    if (!w || w === 'login' || w === 'terminal' || answered.current === info.since || !(d.includes('\r') || (w !== 'idle' && (d === '\x1b' || /^\d$/.test(d))))) return;
     answered.current = info.since;
     void api('signal', { kind: 'working' }).catch(() => {});
     if (auto.current) { auto.current = false; set({ drawer: false }); }
@@ -303,9 +306,10 @@ function AgentTerminal({ session, split, onClose }: { session: Session; split: R
       <div onPointerDown={drag} className="absolute inset-x-0 -top-px z-10 h-1.5 cursor-ns-resize hover:bg-ring/40" />
       <div className={cn('flex h-10 shrink-0 items-center gap-1.5 border-b pr-1.5 pl-3 text-xs', needs && 'bg-ring/10')}>
         <Dot needs={needs} live={connected || running} starting={!connected && running} />
-        <span className={cn('min-w-0 truncate', needs ? 'font-semibold text-ring' : 'text-foreground')}>{name} <span className={needs ? '' : 'text-muted-foreground'}>{state}</span></span>
+        <span className={cn('shrink-0', needs ? 'font-semibold text-ring' : 'text-foreground')}>{name} <span className={needs ? '' : 'text-muted-foreground'}>{state}</span></span>
         {took && <span className="shrink-0 text-muted-foreground tabular-nums">{took}</span>}
-        {detail && <span className="min-w-0 truncate text-muted-foreground">{detail}</span>}
+        {/* Who and what stay whole; the prompt itself is in the terminal below. */}
+        {detail && <span title={detail} className="min-w-0 flex-1 truncate text-muted-foreground">{detail}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {mode && <ModeMenu mode={mode} change={change}><Button variant="ghost" size="xs" className="gap-1 text-muted-foreground">{modeLabel(mode)}<ChevronDown /></Button></ModeMenu>}
           {running

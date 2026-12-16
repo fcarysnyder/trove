@@ -10,7 +10,8 @@ import { AGENT_MODES, attachCommand, call, DEFAULT_DOC_TYPES, inGit, PLUGIN_COMM
 import { randomUUID } from 'node:crypto';
 import type { IPty } from 'node-pty';
 import { checkForUpdate, installUpdate, updateState, watchForUpdates } from './update';
-import { osc9, osc9Kind } from './osc';
+import { Terminal } from '@xterm/headless';
+import { isReply, osc9, osc9Kind, quiet, screenText } from './osc';
 
 const uiDir = join(import.meta.dirname, '../ui'); // out/main -> out/ui, however Electron was launched
 const startHtml = join(uiDir, 'start.html');
@@ -22,7 +23,7 @@ const frame = process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const
 
 interface SourceWindow { win: BrowserWindow; core: App; path: string; root: string; port: number; kind: SourceKind; pty: Pty | null }
 /** The window's agent terminal: running while `exitCode` is null; after exit it stays for its tail. */
-interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null }
+interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null; screen: Terminal; typed?: (data: string) => void } // screen: the pty drawn, for what it shows
 const sources = new Set<SourceWindow>();
 let startWin: BrowserWindow | null = null;
 
@@ -336,15 +337,30 @@ const SIGNED_OUT = /run \/login|Not logged in|Invalid API key|codex login/i;
 /** The agent in the login shell (the PATH `tools()` found it on), in the repository. One per window. */
 function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number): void {
   if (s.pty && s.pty.exitCode === null) return;
-  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), sessionFlags(s, tool), PLUGIN)], {
+  const flags = sessionFlags(s, tool);
+  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), flags, PLUGIN)], {
     // TROVE_PORT: the plugin's hooks reach this window's server, even for a folder inside a repository.
     cwd: s.root, cols, rows, name: 'xterm-256color', env: { ...process.env, COLORTERM: 'truecolor', TROVE_PORT: String(s.port) },
   });
-  const session: Pty = { proc, tool, tail: '', exitCode: null };
+  const session: Pty = { proc, tool, tail: '', exitCode: null, screen: new Terminal({ cols, rows, allowProposedApi: true }) };
   const send = (channel: string, arg: unknown) => { if (s.pty === session && !s.win.isDestroyed()) s.win.webContents.send(channel, arg); };
   let carry = ''; // an OSC 9 notification cut between chunks
   let loginAt = 0;
-  void call(s.port, 'POST', '/api/signal', { kind: 'working' }).catch(() => {}); // a fresh start clears what the last one waited on
+  // start: a fresh start clears what the last one waited on, and the hooks have yet to report: those of this session
+  // (a fork's new id, else the one resumed), or for Codex any.
+  const id = /--session-id (\S+)/.exec(flags)?.[1] ?? /--resume (\S+)/.exec(flags)?.[1];
+  const begin = () => call(s.port, 'POST', '/api/signal', { kind: 'working', start: id ?? true }).catch(() => {});
+  void begin();
+  // Output stopped and the hooks still have not reported: the agent sits on a screen of its own (folder trust, sign-in).
+  // Activity shows that screen's text until the user types, or the hooks report (the server then refuses `terminal`).
+  let shown = '', done = false;
+  const hush = quiet(3000, () => {
+    const text = screenText(session.screen);
+    if (done || !text || text === shown) return;
+    shown = text;
+    void call(s.port, 'POST', '/api/signal', { kind: 'terminal', text }).then((r) => { if (r.status === 202) { done = true; hush.stop(); } }, () => {});
+  });
+  session.typed = (data) => { if (shown && !done && !isReply(data)) { shown = ''; void begin(); } }; // the user's keys, not the terminal's answers
   proc.onData((d) => {
     // Signed out: Claude Code says to run /login and then sits there. Tell the page (at most every 30s, as the screen redraws).
     if (Date.now() - loginAt > 30_000 && SIGNED_OUT.test(d.replace(ANSI, ''))) {
@@ -360,9 +376,12 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     if (kind && !(tool === 'claude' && kind === 'idle')) void call(s.port, 'POST', '/api/signal', { kind, ...(text ? { text } : {}) }).catch(() => {});
     session.tail += d;
     if (session.tail.length > 2 * TAIL) session.tail = session.tail.slice(-TAIL);
+    if (!done) { session.screen.write(d); hush.poke(); }
     send('trove:pty:data', d);
   });
   proc.onExit(({ exitCode }) => {
+    hush.stop();
+    session.screen.dispose();
     session.exitCode = exitCode;
     send('trove:pty:exit', exitCode);
     // The agent is gone: Activity closes its open turn and shows the disconnect. Only when the server's agent is dead too
@@ -762,11 +781,11 @@ ipcMain.handle('trove:pty:start', (e, tool: unknown, cols: unknown, rows: unknow
 });
 ipcMain.on('trove:pty:write', (e, data: unknown) => {
   const p = own(e)?.pty;
-  if (typeof data === 'string' && p?.exitCode === null) p.proc.write(data);
+  if (typeof data === 'string' && p?.exitCode === null) { p.typed?.(data); p.proc.write(data); }
 });
 ipcMain.on('trove:pty:resize', (e, cols: unknown, rows: unknown) => {
   const p = own(e)?.pty;
-  if (p?.exitCode === null) p.proc.resize(size(cols), size(rows));
+  if (p?.exitCode === null) { p.proc.resize(size(cols), size(rows)); p.screen.resize(size(cols), size(rows)); }
 });
 ipcMain.handle('trove:pty:kill', (e) => { const s = own(e); if (s) killPty(s); });
 ipcMain.handle('trove:pty:close', (e) => { const s = own(e); if (s?.pty && s.pty.exitCode !== null) s.pty = null; });

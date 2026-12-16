@@ -134,7 +134,7 @@ export type UpdateState = { state: 'none' } | { state: 'downloading'; version: s
 /** Where the desktop starts an agent: 'Trove' is the terminal in the window's Agent pane, the rest are macOS terminal apps. */
 export type TerminalApp = 'Trove' | 'Terminal' | 'iTerm' | 'Ghostty' | 'WezTerm' | 'kitty' | 'Alacritty';
 /** What the agent waits on the user for: a permission prompt, a question (an elicitation dialog), or its turn ended. */
-export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login'; // login: the agent CLI is signed out (seen in the desktop's terminal)
+export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login' | 'terminal'; // login: the agent CLI is signed out; terminal: it waits on a screen its hooks don't report (both seen in the desktop's terminal)
 /**
  * The agent attached to a server, set by `trove attach` (POST /api/agent) and kept in state.json.
  * With nothing attached: {id: 'other', label: 'the agent', connected: false, at: null, waiting: null, since: null}.
@@ -303,7 +303,7 @@ export interface AgentBody { id: AgentId | null; label?: string } // POST /api/a
  * The last signal wins; 'working' clears waiting. text: the tool name or the notification's message, up to 200 chars.
  * end: the agent's turn is over, with reply as its last message; Activity closes the turn with it.
  */
-export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string; notice?: boolean } // end: the turn ended (Stop hook), reply its last message; notice: from a Notification
+export interface SignalBody { kind: AgentWaiting | 'working'; text?: string; reply?: string; end?: boolean; error?: string; notice?: boolean; start?: boolean | string } // end: the turn ended (Stop hook), reply its last message; notice: from a Notification
 /** POST /api/turn -> Activity: Claude Code's hooks, a prompt submitted or a tool call finished. start: a tool call began (PreToolUse); returns AgentInfo and logs nothing. */
 export interface TurnBody { event: 'prompt' | 'step' | 'start' | 'cancel'; text: string; use?: string; tool?: string; added?: number; removed?: number; failed?: boolean; error?: string; agent?: string }
 export type SourceResponse = SourceInfo; // GET /api/source

@@ -175,6 +175,17 @@ export function createApp(o: AppOptions): App {
   const flying = new Map<string, { tool: string; text: string; at: string; agent?: string }>();
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
+  // Whether the agent's hooks have said anything since the desktop started its terminal (`start`). Until they do, the
+  // terminal may sit on a screen nothing reports (folder trust, sign-in), and the desktop may say so (`terminal`).
+  let heard = true;
+  // starting: the session the desktop started (its `start`), whose hooks are the ones that count; any other session in
+  // the folder says nothing about that terminal's screen. Reports without a session (Codex, an older plugin) count.
+  let starting: string | undefined;
+  const hear = (session: unknown) => {
+    if (starting && typeof session === 'string' && session !== starting) return;
+    heard = true;
+    if (signal.waiting === 'terminal') unwait(); // even when the filter below drops the report
+  };
   const agentInfo = (): AgentInfo => ({
     ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere, ...(agent.app ? { app: agent.app } : {}) }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
@@ -679,8 +690,8 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session, found }, req) => {
-      if (!['permission', 'question', 'idle', 'login', 'working', 'ended'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login, working or ended' }];
+    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session, found, start }, req) => {
+      if (!['permission', 'question', 'idle', 'login', 'terminal', 'working', 'ended'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login, terminal, working or ended' }];
       // ended: the attached session itself quit (/exit, Ctrl-C, a closed window) or signed out. Only that exact session:
       // a session that merely shares its process does not end the attached one.
       if (kind === 'ended') {
@@ -692,8 +703,13 @@ export function createApp(o: AppOptions): App {
         saveState();
         return [200, agentInfo()];
       }
-      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
+      // Before the filter: the desktop's own signals carry no session, and a hook report from the session it started is
+      // heard even while another session is attached.
+      if (kind === 'terminal' && heard) return [202, agentInfo()]; // the hooks already report: they say what it waits on
+      if (kind === 'working' && start) { heard = false; starting = typeof start === 'string' ? start : undefined; }
+      else if (kind !== 'terminal' && kind !== 'login') hear(session);
+      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if (end === true) {
         flying.clear();
         const body = reply?.trim().slice(0, 20000);
@@ -707,6 +723,7 @@ export function createApp(o: AppOptions): App {
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
     'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use, session, found }, req) => {
+      hear(session);
       if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not in Activity
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
       if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
@@ -723,7 +740,7 @@ export function createApp(o: AppOptions): App {
       // A finished call ends only its own row; without an id (an older CLI), or on a prompt, all of them.
       if (event === 'step' && use) flying.delete(use.slice(0, 100)); else flying.clear();
       // A tool call finished, so its prompt was answered; a new prompt starts clean.
-      if (signal.waiting === 'permission' || signal.waiting === 'question') unwait();
+      if (signal.waiting === 'permission' || signal.waiting === 'question' || signal.waiting === 'terminal') unwait();
       const e = note(event, text.trim().slice(0, event === 'prompt' ? 4000 : 500), { ...(tool ? { tool: tool.slice(0, 60) } : {}), ...(added !== undefined ? { added } : {}), ...(removed !== undefined ? { removed } : {}),
         ...(failed ? { failed: true } : {}), ...(typeof error === 'string' && error.trim() ? { error: error.trim().slice(0, 300) } : {}), ...(typeof agent === 'string' && agent ? { agent: agent.slice(0, 60) } : {}) });
       return [200, e];
@@ -757,6 +774,7 @@ export function createApp(o: AppOptions): App {
         : { ...attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id)), token: randomUUID().slice(0, 8), ...(session ? { session } : {}) };
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
+      heard = true; starting = undefined;
       flying.clear();
       saveState();
       if (agent) {

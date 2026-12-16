@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ChainOfThought, ChainOfThoughtContent, ChainOfThoughtStep } from '@/components/ai-elements/chain-of-thought';
-import { Confirmation, ConfirmationAction, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/components/ai-elements/confirmation';
+import { Confirmation, ConfirmationActions, ConfirmationRequest, ConfirmationTitle } from '@/components/ai-elements/confirmation';
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from '@/components/ai-elements/conversation';
 import { QueueItem, QueueItemContent, QueueItemDescription, QueueItemIndicator, QueueList } from '@/components/ai-elements/queue';
 import { Shimmer } from '@/components/ai-elements/shimmer';
@@ -155,7 +155,7 @@ function DividerRow({ d }: { d: Divider }) {
         <span className="truncate text-[13px] font-medium text-foreground">{d.text}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(d.at)}</span>
       </div>
       <p className="mt-0.5 text-xs text-muted-foreground">Run <code className="font-mono">/login</code> in the terminal, then restart the agent.</p>
-      {pty && <Button variant="outline" size="sm" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
+      {pty && <Button variant="outline" size="xs" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
     </Event>
   );
   const Icon = d.login ? LogIn : d.link === 'disconnected' ? Unplug : d.link === 'connected' ? Plug : Bot;
@@ -252,7 +252,10 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
   const q = useStore((s) => s.question);
   const [gone, setGone] = useState(() => load('ask-dismissed', ''));
   const last = items.findLast((x): x is Turn => x.type === 'turn' && x.source !== 'edit');
-  const live = info?.waiting === 'permission' || info?.waiting === 'question' ? info.waiting : null;
+  const live = info?.waiting === 'permission' || info?.waiting === 'question' || info?.waiting === 'terminal' ? info.waiting : null;
+  // A screen before the agent attached: named by the tool in this window's terminal, as its strip names it.
+  const [inTerminal, setInTerminal] = useState<string | null>(null);
+  useEffect(() => { if (live === 'terminal' && !info?.connected) void window.trove?.pty.state().then((s) => setInTerminal(s ? (s.tool === 'codex' ? 'Codex' : 'Claude Code') : null), () => {}); }, [live, info?.connected]);
   const ended = last?.state === 'done' && info?.connected && info.waiting !== 'permission' ? askedIn(last.result) : ''; // not an old session's
   const turn = last ? `t:${last.id}:${last.endedAt ?? ''}` : ''; // what dismissing hides: an ask and the turn it ended stay hidden together
   const ask = live ? { id: `live:${info!.since}`, kind: live, text: info!.waitingText ?? '', at: info!.since ?? '' }
@@ -261,11 +264,11 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
     : null;
   if (!ask || ask.id === gone) return null;
   const dismiss = () => { setGone(ask.id); save('ask-dismissed', ask.id); if (q) void dismissQuestion(); };
-  const Icon = ask.kind === 'permission' ? ShieldQuestion : MessageCircleQuestion;
+  const Icon = ask.kind === 'permission' ? ShieldQuestion : ask.kind === 'terminal' ? SquareTerminal : MessageCircleQuestion;
   const [tool, ...rest] = ask.text.split('\n'); // a permission: the tool, then what it would do
   const wants = rest.join('\n').trim();
   const asks = ask.kind === 'question' ? ask.text.split('\n').filter((l) => l.trim()) : []; // AskUserQuestion's questions, one a line
-  const title = ask.kind === 'permission' ? `${n.Agent} needs permission` : ask.kind === 'reply' ? `${n.Agent} replied` : asks.length > 1 ? `${n.Agent} has ${asks.length} questions` : `${n.Agent} has a question`;
+  const title = ask.kind === 'permission' ? `${n.Agent} needs permission` : ask.kind === 'terminal' ? `${!info?.connected && inTerminal ? inTerminal : n.Agent} is waiting in the terminal` : ask.kind === 'reply' ? `${n.Agent} replied` : asks.length > 1 ? `${n.Agent} has ${asks.length} questions` : `${n.Agent} has a question`;
   return (
     <Event id="ask" node={<span className={cn(NODE, TONES.needs)}><Icon aria-hidden /></span>}>
       {/* Approval is asked in the agent's terminal, so the one action opens it. */}
@@ -278,7 +281,8 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
           {!live && <IconButton label="Dismiss" className="-my-1 -mr-1 size-6 [&_svg]:size-3.5" onClick={dismiss}><X /></IconButton>}
         </div>
         <ConfirmationRequest>
-          {ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
+          {ask.kind === 'terminal' ? <pre className="rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{ask.text}</pre>
+            : ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
               <p>{VERBS[tool!] ?? tool}</p>
               <pre className="line-clamp-6 rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{wants}</pre>
             </div>
@@ -286,9 +290,9 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
             : ask.text && <p className="line-clamp-4 text-xs text-body [overflow-wrap:anywhere]">{ask.text}</p>}
         </ConfirmationRequest>
         {window.trove && <ConfirmationActions className="mt-1 self-start">
-          <ConfirmationAction variant="outline" size="sm" onClick={() => void openChat()}>
-            <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : 'Answer in chat'}
-          </ConfirmationAction>
+          <Button variant="outline" size="xs" onClick={() => void openChat()}>
+            <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : ask.kind === 'terminal' ? 'Open terminal' : 'Answer in chat'}
+          </Button>
         </ConfirmationActions>}
       </Confirmation>
     </Event>
@@ -299,6 +303,7 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
 export function ActivityFeed() {
   const entries = useStore((s) => s.activity);
   const live = useStore((s) => !!s.source?.agentInfo?.connected);
+  const asking = useStore((s) => { const w = s.source?.agentInfo?.waiting; return w === 'permission' || w === 'question' || w === 'terminal' || !!s.question; }); // a wait before any turn, as at a first start
   const landing = useStore((s) => s.landing);
   const items = useMemo(() => turnsOf(entries), [entries]);
   const shown = items;
@@ -316,7 +321,7 @@ export function ActivityFeed() {
     // Sticks to the newest event while the reader is at the end; the button brings them back.
     <Conversation className="h-full">
       <ConversationContent className="gap-0 p-0">
-      {!shown.length ? <ConversationEmptyState className="items-start p-0 px-4 py-3 text-left"><p className="text-muted-foreground">No activity yet</p></ConversationEmptyState> : (
+      {!shown.length && !asking ? <ConversationEmptyState className="items-start p-0 px-4 py-3 text-left"><p className="text-muted-foreground">No activity yet</p></ConversationEmptyState> : (
         <ol ref={list} className="p-3">
           {shown.map((x) => (x.type === 'divider'
             ? <DividerRow key={x.id} d={x} />

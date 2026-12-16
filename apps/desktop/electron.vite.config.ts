@@ -19,8 +19,8 @@ const ptyOut = resolve(root, 'out/node-pty');
 
 export default defineConfig({
   main: {
-    // @trove/core is Node built-ins only: bundle it so the packaged app needs no node_modules.
-    build: { externalizeDeps: { exclude: ['@trove/core'] } },
+    // @trove/core (Node built-ins only) and @xterm/headless (plain JS): bundled, so the packaged app needs no node_modules.
+    build: { externalizeDeps: { exclude: ['@trove/core', '@xterm/headless'] } },
     plugins: [
       {
         name: 'trove-ui-dist',

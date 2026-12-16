@@ -1,3 +1,5 @@
+import type { Terminal } from '@xterm/headless';
+
 // OSC 9 notifications in the agent terminal's output: `ESC ] 9 ; text` ended by BEL or `ESC \`. Codex's TUI sends
 // them with `tui.notification_method = "osc9"`; Claude Code with its iTerm2 notification channel.
 
@@ -22,3 +24,30 @@ export function osc9(chunk: string, carry = ''): { texts: string[]; carry: strin
 // ponytail: told apart by wording (Codex's "Approval requested: …", "Codex wants to edit …", Claude's "… needs your
 // permission …"); everything else is a finished turn. Codex's hooks.json would say it outright, if this misreads.
 export const osc9Kind = (text: string) => (/approval|permission|wants to/i.test(text) ? 'permission' : 'idle');
+
+// A screen the agent waits on before its hooks run (folder trust, the bypass warning, MCP approval, sign-in): nothing
+// reports it, so the terminal's own screen is all there is. The pty's output is drawn on a headless terminal of the
+// same size, since a TUI redraws only the lines that change.
+const RULE = /^[─━═╭╮╰╯│┃\s]+$/;
+
+/** The last `n` lines with text on `term`'s screen, rules dropped: what it asks. */
+export function screenText(term: Terminal, n = 14): string {
+  const b = term.buffer.active;
+  const lines: string[] = [];
+  for (let y = b.viewportY; y < b.viewportY + term.rows; y++) lines.push(b.getLine(y)?.translateToString(true) ?? '');
+  return lines.map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && !RULE.test(l)).slice(-n).join('\n');
+}
+
+/** Calls `fire` once output has stopped for `ms`; every `poke` (new output) starts the wait over. */
+export function quiet(ms: number, fire: () => void): { poke: () => void; stop: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => clearTimeout(timer);
+  return { poke: () => { stop(); timer = setTimeout(fire, ms); }, stop };
+}
+
+// What the terminal sends on its own rather than the user typing: focus in and out (CSI I / O, once the agent asks for
+// focus events), and its answers to the agent's queries (device attributes, cursor position, keyboard protocol, version).
+const REPLY = /^(?:\x1b\[[IO]|\x1b\[[?>=]?[\d;]*[cRun]|\x1bP[^\x1b]*\x1b\\|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/;
+
+/** Whether `data` written to the pty is only the terminal's own replies, not a keystroke. */
+export const isReply = (data: string) => REPLY.test(data);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// trove 0.11.1: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
+// trove 0.12.0: bundled CLI and engine (@trove/core, marked). Node 22+, no dependencies.
 
 // bin/trove.mjs
 import { existsSync as existsSync4, readFileSync as readFileSync5, realpathSync as realpathSync4, statSync as statSync3 } from "node:fs";
@@ -2038,6 +2038,13 @@ function createApp(o) {
   const resumed = () => {
     if (signal2.waiting === "idle") unwait();
   };
+  let heard = true;
+  let starting;
+  const hear = (session) => {
+    if (starting && typeof session === "string" && session !== starting) return;
+    heard = true;
+    if (signal2.waiting === "terminal") unwait();
+  };
   const agentInfo = () => ({
     ...agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere, ...agent.app ? { app: agent.app } : {} } : { id: "other", label: AGENT_LABELS.other, connected: false, at: null },
     waiting: signal2.waiting,
@@ -2627,8 +2634,8 @@ function createApp(o) {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session, found }, req) => {
-      if (!["permission", "question", "idle", "login", "working", "ended"].includes(kind)) return [400, { error: "kind is permission, question, idle, login, working or ended" }];
+    "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session, found, start }, req) => {
+      if (!["permission", "question", "idle", "login", "terminal", "working", "ended"].includes(kind)) return [400, { error: "kind is permission, question, idle, login, terminal, working or ended" }];
       if (kind === "ended") {
         if (!agent || typeof session !== "string" || session !== agent.session) return [202, agentInfo()];
         flying.clear();
@@ -2638,8 +2645,13 @@ function createApp(o) {
         saveState();
         return [200, agentInfo()];
       }
-      if (!ours(session, req, found)) return [202, agentInfo()];
       if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
+      if (kind === "terminal" && heard) return [202, agentInfo()];
+      if (kind === "working" && start) {
+        heard = false;
+        starting = typeof start === "string" ? start : void 0;
+      } else if (kind !== "terminal" && kind !== "login") hear(session);
+      if (!ours(session, req, found)) return [202, agentInfo()];
       if (end === true) {
         flying.clear();
         const body = reply?.trim().slice(0, 2e4);
@@ -2653,6 +2665,7 @@ function createApp(o) {
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
     "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use, session, found }, req) => {
+      hear(session);
       if (!ours(session, req, found)) return [202, agentInfo()];
       const count = (n) => n === void 0 || Number.isInteger(n) && n >= 0;
       if (!["prompt", "step", "start", "cancel"].includes(event) || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string" || use !== void 0 && typeof use !== "string")
@@ -2669,7 +2682,7 @@ function createApp(o) {
       }
       if (event === "step" && use) flying.delete(use.slice(0, 100));
       else flying.clear();
-      if (signal2.waiting === "permission" || signal2.waiting === "question") unwait();
+      if (signal2.waiting === "permission" || signal2.waiting === "question" || signal2.waiting === "terminal") unwait();
       const e = note(event, text.trim().slice(0, event === "prompt" ? 4e3 : 500), {
         ...tool ? { tool: tool.slice(0, 60) } : {},
         ...added !== void 0 ? { added } : {},
@@ -2710,6 +2723,8 @@ function createApp(o) {
       agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id)), token: randomUUID().slice(0, 8), ...session ? { session } : {} };
       attachedHere = id !== null;
       signal2 = { waiting: null, since: null };
+      heard = true;
+      starting = void 0;
       flying.clear();
       saveState();
       if (agent) {
@@ -3632,6 +3647,15 @@ async function agentCase(temps) {
   assert.equal((await source()).agentInfo.now?.[0]?.tool, "Compact", "a compaction shows while it runs");
   await call(port, "POST", "/api/turn", { event: "step", tool: "Compact", text: "automatic", use: "compact:s1" });
   assert.equal((await source()).agentInfo.now, void 0, "and ends as a step");
+  await call(port, "POST", "/api/agent", { id: "claude", session: "s-attached" });
+  assert.equal((await call(port, "POST", "/api/signal", { kind: "terminal", text: "Trust this folder?" })).status, 202, "the hooks have reported, so not");
+  await signal2({ kind: "working", start: "s-pty" });
+  assert.deepEqual(await signal2({ kind: "terminal", text: " Trust this folder?\n\u276F Yes " }).then((i) => [i.waiting, i.waitingText]), ["terminal", "Trust this folder?\n\u276F Yes"]);
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "Elsewhere", session: "s-other" });
+  assert.equal((await source()).agentInfo.waiting, "terminal", "another session reporting says nothing about this screen");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "Start", session: "s-pty" });
+  assert.equal((await source()).agentInfo.waiting, null, "the started session reported, though not the attached one: the screen was answered");
+  assert.equal((await call(port, "POST", "/api/signal", { kind: "terminal", text: "x" })).status, 202, "and the terminal stays quiet after");
   await app.close();
   ({ app, port } = await listen({ root, agent: "claude" }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ["Claude", true], "the serving agent is attached");
