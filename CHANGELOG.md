@@ -9,6 +9,24 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
+Starting Claude from Trove now picks up the conversation you had in that folder instead of opening a new one each time, and only one agent works on a Trove at once. Activity follows that agent wherever it runs, and now also shows when Claude is waiting in Trove's terminal before it has connected, such as asking whether you trust a new folder. A new Agent category in Settings holds where agents start and their permission mode.
+
+### Added
+
+- Activity shows "Claude Code is waiting in the terminal" with what the terminal is asking, such as whether you trust a folder, when Claude is waiting before it has connected to Trove. The terminal opens on its own, and Open terminal takes you there. Pressing a key clears it.
+- Settings has an Agent category: whether the Trove plugin is installed (with Add to Claude), where agents start, and the permission mode.
+- The Start menu lists where agents start (Trove, Terminal, iTerm…) under Claude Code and Codex. The terminal pane's Start reads Start here when agents start somewhere else.
+
+### Changed
+
+- Starting Claude from Trove resumes the session you had in that folder, across new windows and app restarts, instead of starting a new one. If that session is still open in another terminal, Trove starts a copy of it with the same history.
+- One agent handles a Trove at a time. When another agent attaches, the one before it stops taking your comments and says so.
+- Activity shows what the attached agent does in Terminal, iTerm or the Claude app, not only in Trove's own terminal, and leaves out other Claude sessions in the same folder.
+- A turn that only compacted the conversation reads "Compacted the conversation" in Activity.
+- Activity's action buttons are smaller, in step with the text around them, and the terminal header always shows the agent's full name and state.
+
 ## [0.11.1] - 2026-12-03
 
 Files no longer holds on to reviews that are over. Committed and Rejected clear once the base has your work, so back on an up-to-date main both are empty, and you can discard a rejected file yourself.
