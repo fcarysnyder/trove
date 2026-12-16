@@ -45,6 +45,16 @@ export function useMode() {
   return [mode, change] as const;
 }
 export const modeLabel = (m: AgentMode) => MODES[m];
+/** Where agents start (desktop): read once, then kept current by main's broadcast, whoever changes it. */
+export function useTerminals() {
+  useEffect(() => {
+    const bridge = window.trove;
+    if (!bridge) return;
+    void bridge.terminals().then((terminals) => set({ terminals }), () => {});
+    return bridge.onTerminal((current) => set((s) => ({ terminals: s.terminals && { ...s.terminals, current } })));
+  }, []);
+  return useStore((s) => s.terminals);
+}
 export function ModeMenu({ mode, change, children }: { mode: AgentMode; change: (m: AgentMode) => void; children: ReactNode }) {
   return (
     <DropdownMenu>

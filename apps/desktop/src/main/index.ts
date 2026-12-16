@@ -628,6 +628,13 @@ function updateItem(): MenuItemConstructorOptions[] {
   }];
 }
 
+/** Start agents in `t` from now on: the setting, the menu's check, and every window's Start controls. */
+function setTerminal(t: TerminalApp): void {
+  writeAppSettings({ terminal: t });
+  buildMenu();
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('trove:terminal', t);
+}
+
 function buildMenu(): void {
   const recents = readRecents();
   const isMac = process.platform === 'darwin';
@@ -637,7 +644,7 @@ function buildMenu(): void {
     label: 'Start Agents In',
     submenu: terminals().map((t) => ({
       label: t === 'Trove' ? 'Trove' : t === 'iTerm' ? 'iTerm2' : t, type: 'radio' as const, checked: t === current,
-      click: () => { writeAppSettings({ terminal: t }); buildMenu(); },
+      click: () => setTerminal(t),
     })),
   };
   const appMenu: MenuItemConstructorOptions = {
@@ -708,8 +715,7 @@ ipcMain.handle('trove:installUpdate', () => installUpdate());
 ipcMain.handle('trove:terminals', () => ({ installed: terminals(), current: terminal() }));
 ipcMain.handle('trove:setTerminal', (_e, t: unknown) => {
   if (!terminals().includes(t as TerminalApp)) throw new Error(`${String(t)} is not installed`);
-  writeAppSettings({ terminal: t as TerminalApp });
-  buildMenu();
+  setTerminal(t as TerminalApp);
 });
 ipcMain.handle('trove:mode', () => agentMode());
 ipcMain.handle('trove:theme', () => homeTheme());

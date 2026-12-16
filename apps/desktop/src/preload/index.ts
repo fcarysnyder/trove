@@ -29,6 +29,7 @@ const trove: TroveBridge = {
   installUpdate: () => invoke('trove:installUpdate'),
   terminals: () => invoke('trove:terminals'),
   setTerminal: (t: TerminalApp) => invoke('trove:setTerminal', t),
+  onTerminal: (cb: (t: TerminalApp) => void) => on('trove:terminal', cb),
   mode: () => invoke('trove:mode'),
   setMode: (m: AgentMode) => invoke('trove:setMode', m),
   theme: () => invoke('trove:theme'),
