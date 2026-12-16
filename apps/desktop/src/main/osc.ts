@@ -1,3 +1,5 @@
+import type { Terminal } from '@xterm/headless';
+
 // OSC 9 notifications in the agent terminal's output: `ESC ] 9 ; text` ended by BEL or `ESC \`. Codex's TUI sends
 // them with `tui.notification_method = "osc9"`; Claude Code with its iTerm2 notification channel.
 
@@ -24,18 +26,16 @@ export function osc9(chunk: string, carry = ''): { texts: string[]; carry: strin
 export const osc9Kind = (text: string) => (/approval|permission|wants to/i.test(text) ? 'permission' : 'idle');
 
 // A screen the agent waits on before its hooks run (folder trust, the bypass warning, MCP approval, sign-in): nothing
-// reports it, so the terminal's own output is all there is. Claude Code places each word with a cursor move (CSI G).
-const MOVE = /\x1b\[\d*[CG]/g;
-const CODES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[ -\/]*[@-~]|\x1b[^[\]]/g;
+// reports it, so the terminal's own screen is all there is. The pty's output is drawn on a headless terminal of the
+// same size, since a TUI redraws only the lines that change.
+const RULE = /^[─━═╭╮╰╯│┃\s]+$/;
 
-/**
- * The last `n` lines with text in `raw`, the terminal's recent output, escapes and rules dropped: what its screen asks.
- * ponytail: reads the stream, not a rendered screen, so a redraw that moves the cursor up can leave old lines in;
- * render with @xterm/headless if that shows.
- */
-export function screenText(raw: string, n = 14): string {
-  return raw.replace(MOVE, ' ').replace(CODES, '').split(/\r?\n|\r/).map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter((l) => l && !/^[─━═╭╮╰╯│┃\s]+$/.test(l)).slice(-n).join('\n');
+/** The last `n` lines with text on `term`'s screen, rules dropped: what it asks. */
+export function screenText(term: Terminal, n = 14): string {
+  const b = term.buffer.active;
+  const lines: string[] = [];
+  for (let y = b.viewportY; y < b.viewportY + term.rows; y++) lines.push(b.getLine(y)?.translateToString(true) ?? '');
+  return lines.map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && !RULE.test(l)).slice(-n).join('\n');
 }
 
 /** Calls `fire` once output has stopped for `ms`; every `poke` (new output) starts the wait over. */

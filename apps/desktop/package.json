@@ -14,7 +14,8 @@
     "dist": "install-electron && electron-vite build && electron-builder --mac dmg --arm64 --publish never"
   },
   "dependencies": {
-    "@trove/core": "workspace:*"
+    "@trove/core": "workspace:*",
+    "@xterm/headless": "^6.0.0"
   },
   "devDependencies": {
     "@trove/ui": "workspace:*",

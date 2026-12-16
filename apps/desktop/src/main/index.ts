@@ -10,6 +10,7 @@ import { AGENT_MODES, attachCommand, call, DEFAULT_DOC_TYPES, inGit, PLUGIN_COMM
 import { randomUUID } from 'node:crypto';
 import type { IPty } from 'node-pty';
 import { checkForUpdate, installUpdate, updateState, watchForUpdates } from './update';
+import { Terminal } from '@xterm/headless';
 import { isReply, osc9, osc9Kind, quiet, screenText } from './osc';
 
 const uiDir = join(import.meta.dirname, '../ui'); // out/main -> out/ui, however Electron was launched
@@ -22,7 +23,7 @@ const frame = process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const
 
 interface SourceWindow { win: BrowserWindow; core: App; path: string; root: string; port: number; kind: SourceKind; pty: Pty | null }
 /** The window's agent terminal: running while `exitCode` is null; after exit it stays for its tail. */
-interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null; typed?: (data: string) => void }
+interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null; screen: Terminal; typed?: (data: string) => void } // screen: the pty drawn, for what it shows
 const sources = new Set<SourceWindow>();
 let startWin: BrowserWindow | null = null;
 
@@ -341,7 +342,7 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     // TROVE_PORT: the plugin's hooks reach this window's server, even for a folder inside a repository.
     cwd: s.root, cols, rows, name: 'xterm-256color', env: { ...process.env, COLORTERM: 'truecolor', TROVE_PORT: String(s.port) },
   });
-  const session: Pty = { proc, tool, tail: '', exitCode: null };
+  const session: Pty = { proc, tool, tail: '', exitCode: null, screen: new Terminal({ cols, rows, allowProposedApi: true }) };
   const send = (channel: string, arg: unknown) => { if (s.pty === session && !s.win.isDestroyed()) s.win.webContents.send(channel, arg); };
   let carry = ''; // an OSC 9 notification cut between chunks
   let loginAt = 0;
@@ -354,7 +355,7 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
   // Activity shows that screen's text until the user types, or the hooks report (the server then refuses `terminal`).
   let shown = '', done = false;
   const hush = quiet(3000, () => {
-    const text = screenText(session.tail.slice(-16384));
+    const text = screenText(session.screen);
     if (done || !text || text === shown) return;
     shown = text;
     void call(s.port, 'POST', '/api/signal', { kind: 'terminal', text }).then((r) => { if (r.status === 202) { done = true; hush.stop(); } }, () => {});
@@ -375,11 +376,12 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     if (kind && !(tool === 'claude' && kind === 'idle')) void call(s.port, 'POST', '/api/signal', { kind, ...(text ? { text } : {}) }).catch(() => {});
     session.tail += d;
     if (session.tail.length > 2 * TAIL) session.tail = session.tail.slice(-TAIL);
-    if (!done) hush.poke();
+    if (!done) { session.screen.write(d); hush.poke(); }
     send('trove:pty:data', d);
   });
   proc.onExit(({ exitCode }) => {
     hush.stop();
+    session.screen.dispose();
     session.exitCode = exitCode;
     send('trove:pty:exit', exitCode);
     // The agent is gone: Activity closes its open turn and shows the disconnect. Only when the server's agent is dead too
@@ -783,7 +785,7 @@ ipcMain.on('trove:pty:write', (e, data: unknown) => {
 });
 ipcMain.on('trove:pty:resize', (e, cols: unknown, rows: unknown) => {
   const p = own(e)?.pty;
-  if (p?.exitCode === null) p.proc.resize(size(cols), size(rows));
+  if (p?.exitCode === null) { p.proc.resize(size(cols), size(rows)); p.screen.resize(size(cols), size(rows)); }
 });
 ipcMain.handle('trove:pty:kill', (e) => { const s = own(e); if (s) killPty(s); });
 ipcMain.handle('trove:pty:close', (e) => { const s = own(e); if (s?.pty && s.pty.exitCode !== null) s.pty = null; });

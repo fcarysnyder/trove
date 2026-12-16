@@ -281,7 +281,7 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
           {!live && <IconButton label="Dismiss" className="-my-1 -mr-1 size-6 [&_svg]:size-3.5" onClick={dismiss}><X /></IconButton>}
         </div>
         <ConfirmationRequest>
-          {ask.kind === 'terminal' ? <pre className="overflow-x-auto rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre">{ask.text}</pre>
+          {ask.kind === 'terminal' ? <pre className="rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{ask.text}</pre>
             : ask.kind === 'permission' && wants ? <div className="space-y-1 text-xs text-body">
               <p>{VERBS[tool!] ?? tool}</p>
               <pre className="line-clamp-6 rounded-sm bg-background/60 px-1.5 py-1 font-mono text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{wants}</pre>

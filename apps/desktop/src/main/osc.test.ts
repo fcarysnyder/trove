@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { Terminal } from '@xterm/headless';
 import { isReply, osc9, osc9Kind, quiet, screenText } from './osc';
 
 test('osc9 finds notifications, ended by BEL or ST, and passes over progress and other output', () => {
@@ -22,15 +23,19 @@ test('osc9Kind: an approval is a permission prompt, anything else a finished tur
     .toEqual(['permission', 'permission', 'permission', 'idle']);
 });
 
-test('screenText reads a pre-hook screen out of the raw output, and quiet fires once output stops', () => {
-  // Claude Code's folder trust screen, cut down from a real capture.
-  const raw = '\x1b7\x1b[r\x1b8\x1b[?25l\n\x1b[38;5;220m────────\x1b[39m\n\n\x1b[2G\x1b[1mAccessing\x1b[12Gworkspace:\x1b[22m\n\n'
-    + '\x1b[2GQuick\x1b[8Gsafety\x1b[15Gcheck:\x1b[22GIs\x1b[25Gthis\x1b[30Ga\x1b[32Gproject\x1b[40Gyou\x1b[44Gtrust?\n\n'
-    + '\x1b[2G\x1b]8;id=x;https://code.claude.com/docs/en/security\x07Security guide\x1b]8;;\x07\n\n'
-    + '\x1b[2G\x1b[38;5;153m❯\x1b[4GNo,\x1b[8Gexit\x1b[39m\n\n\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder\n\n'
-    + '\x1b[2G\x1b[38;5;248menter\x1b[8Gto\x1b[11Gconfirm\x1b[39m\n\n\x1b[1C\x1b[4A\x1b[>0q\x1b[?u\x1b[c';
-  expect(screenText(raw)).toBe('Accessing workspace:\nQuick safety check: Is this a project you trust?\nSecurity guide\n❯ No, exit\nYes, I trust this folder\nenter to confirm');
-  expect(screenText(raw, 2)).toBe('Yes, I trust this folder\nenter to confirm');
+test('screenText reads the drawn screen, a partial redraw included, and quiet fires once output stops', async () => {
+  const term = new Terminal({ cols: 60, rows: 12, allowProposedApi: true });
+  const write = (d: string) => new Promise<void>((ok) => term.write(d, ok));
+  // Claude Code's folder trust screen, cut down from a real capture: each word placed with CSI G, in raw mode.
+  await write('\x1b7\x1b[r\x1b8\x1b[?25l\r\n\x1b[38;5;220m────────\x1b[39m\r\n\x1b[2G\x1b[1mAccessing\x1b[12Gworkspace:\x1b[22m\r\n'
+    + '\x1b[2GIs\x1b[5Gthis\x1b[10Ga\x1b[12Gproject\x1b[20Gyou\x1b[24Gtrust?\r\n'
+    + '\x1b[2G\x1b]8;id=x;https://code.claude.com/docs/en/security\x07Security guide\x1b]8;;\x07\r\n'
+    + '\x1b[2G\x1b[38;5;153m❯\x1b[4GNo,\x1b[8Gexit\x1b[39m\r\n\x1b[4GYes,\x1b[9GI\x1b[11Gtrust\x1b[17Gthis\x1b[22Gfolder\r\n'
+    + '\x1b[2Genter to confirm\x1b[>0q\x1b[?u\x1b[c');
+  expect(screenText(term)).toBe('Accessing workspace:\nIs this a project you trust?\nSecurity guide\n❯ No, exit\nYes, I trust this folder\nenter to confirm');
+  // Down arrow: only the two choices are redrawn, from two lines up, with a charset switch.
+  await write('\x1b[2A\r\x1b[2K\x1b(B\x0f\x1b[4GNo, exit\r\n\x1b[2K\x1b[2G❯\x1b[4GYes, I trust this folder\r\n');
+  expect(screenText(term, 3)).toBe('No, exit\n❯ Yes, I trust this folder\nenter to confirm');
 
   vi.useFakeTimers();
   const fire = vi.fn();
