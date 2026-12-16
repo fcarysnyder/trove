@@ -81,6 +81,15 @@ test('the bundle builds, serves a repository and prints the done command', async
       expect((await waiting()).waiting).toBe('permission');
       hook('idle', { session_id: 's-mine' }, false);
       expect((await waiting()).waiting).toBe('idle');
+      // SessionEnd: /clear carries on in a new session; quitting detaches.
+      hook('ended', { session_id: 's-mine', reason: 'clear' });
+      expect((await waiting()).connected).toBe(true);
+      hook('compacting', { session_id: 's-mine', trigger: 'auto' });
+      expect((await waiting()).now?.[0]).toMatchObject({ tool: 'Compact', text: 'automatic' });
+      hook('compacted', { session_id: 's-mine', trigger: 'auto' });
+      expect((await waiting()).now).toBeUndefined();
+      hook('ended', { session_id: 's-mine', reason: 'prompt_input_exit' });
+      expect((await waiting()).connected).toBe(false);
     }
     const again = spawnSync(process.execPath, [bundle, 'serve', '--root', root, '--port', '0'], { encoding: 'utf8' });
     expect(again.stdout.trim()).toBe(`Trove is already serving this repository at http://127.0.0.1:${port} (trove serve).\n`

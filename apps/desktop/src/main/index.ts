@@ -784,7 +784,12 @@ ipcMain.on('trove:attention', (e, on: unknown) => {
   badge();
 });
 // The terminal app agents start in, to the front: the agent there is waiting on the user.
-ipcMain.handle('trove:showTerminal', async () => {
+// The app the window's agent runs in (the Claude desktop app, a terminal app), as its server found it; else the
+// terminal app agents start in. Never Trove itself: its own terminal is the drawer.
+ipcMain.handle('trove:showTerminal', async (e) => {
+  const s = own(e);
+  const app: unknown = s ? (await call(s.port, 'GET', '/api/source').catch(() => null))?.body?.agentInfo?.app : undefined;
+  if (typeof app === 'string' && /^\/.+\.app$/.test(app) && !process.execPath.startsWith(`${app}/`) && existsSync(app)) return void await run('open', ['-a', app]);
   const t = terminal();
   if (t !== 'Trove') await run('open', ['-a', t]);
 });

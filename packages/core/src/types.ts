@@ -141,7 +141,7 @@ export type AgentWaiting = 'permission' | 'question' | 'idle' | 'login'; // logi
  * waiting, waitingText and since: the last POST /api/signal (memory only; attach, detach, a send or a message of the
  * user's while it is idle clear it); null: working, or no signal yet.
  */
-export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; waiting: AgentWaiting | null; waitingText?: string; since: string | null; now?: { tool: string; text: string; at: string; agent?: string }[] } // now: the tool calls in flight (PreToolUse), oldest first; memory only
+export interface AgentInfo { id: AgentId; label: string; connected: boolean; at: string | null; app?: string; waiting: AgentWaiting | null; waitingText?: string; since: string | null; now?: { tool: string; text: string; at: string; agent?: string }[] } // now: the tool calls in flight (PreToolUse), oldest first; memory only
 /** The label an agent gets when attach names none. */
 export const AGENT_LABELS: Record<AgentId, string> = { claude: 'Claude', codex: 'Codex', other: 'the agent' };
 

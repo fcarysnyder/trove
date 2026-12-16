@@ -97,12 +97,12 @@ function stepOf(/** @type {any} */ input) {
 const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 
 // A Claude Code Notification's type -> what the page shows; other types are not signals.
-const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', idle_prompt: 'idle' };
+const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', elicitation_url_dialog: 'question', agent_needs_input: 'question', idle_prompt: 'idle' };
 
 /**
- * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells the desktop's server
- * (TROVE_PORT, set only on the agent it starts in its terminal, or --port) what that agent is doing. Any other
- * session in the same project, like Claude Desktop's, is not Trove's agent and is ignored. Always exits 0
+ * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells a Trove server what
+ * that session is doing. The server is TROVE_PORT (set on the agent the desktop starts in its terminal) or --port,
+ * else the one serving the session's folder; the server keeps only the attached session's reports. Always exits 0
  * and prints nothing: a hook's output would reach the session, and most sessions have no Trove server.
  */
 async function signal(/** @type {string | undefined} */ kind, /** @type {{root: string, port?: string}} */ values) {
@@ -116,7 +116,7 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   }
   // AskUserQuestion's prompt is a question, not a permission.
   const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind === 'permission' && input.tool_name === 'AskUserQuestion' ? 'question' : kind;
-  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
+  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed', 'ended', 'compacting', 'compacted'].includes(what ?? '')) return;
   // Trove's own terminal names its server; any other session (a terminal app, the Claude desktop app) finds the one
   // serving its folder, and the server keeps only the session that attached (found).
   const pinned = Number(values.port) || Number(process.env.TROVE_PORT);
@@ -126,6 +126,14 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   // session: which Claude session this is, so the server keeps to the one attached and drops other sessions in the folder.
   const post = (/** @type {string} */ path, /** @type {object} */ body) =>
     call(port, 'POST', path, { ...body, ...(typeof input.session_id === 'string' ? { session: input.session_id } : {}), ...(pinned ? {} : { found: true }) });
+  // SessionEnd: /clear and /resume carry on in a new session, so only a real exit or sign-out ends the attached one.
+  if (what === 'ended') { if (input.reason !== 'clear' && input.reason !== 'resume') await post('/api/signal', { kind: 'ended', text: String(input.reason ?? 'other') }); return; }
+  // PreCompact / PostCompact: a compaction runs for a while with no tool calls, so it shows as a step in flight.
+  if (what === 'compacting' || what === 'compacted') {
+    const use = `compact:${input.session_id ?? ''}`;
+    await post('/api/turn', { event: what === 'compacting' ? 'start' : 'step', tool: 'Compact', text: input.trigger === 'auto' ? 'automatic' : '', use });
+    return;
+  }
   if (what === 'step') { const step = stepOf(input); if (step) await post('/api/turn', step); return; }
   if (what === 'tool') { const step = stepOf(input); if (step) await post('/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
   if (what === 'step-failed') {

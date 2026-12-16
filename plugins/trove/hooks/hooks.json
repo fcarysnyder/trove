@@ -1,11 +1,11 @@
 {
-  "description": "Tells a Trove server for this project what Claude's turn is doing: its prompt, each tool call, when it needs the user (a permission prompt, a question) and how the turn ended, for the page's Activity. Observe only: prints nothing, decides nothing, and does nothing when no Trove serves the project.",
+  "description": "Tells a Trove server for this project what Claude's turn is doing: its prompt, each tool call, when it needs the user (a permission prompt, a question), how the turn ended, compaction and the session's end, for the page's Activity. Observe only: prints nothing, decides nothing, and does nothing when no Trove serves the project.",
   "hooks": {
     "PermissionRequest": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal permission", "timeout": 5 }] }
     ],
     "Notification": [
-      { "matcher": "permission_prompt|elicitation_dialog|idle_prompt", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal notification", "timeout": 5 }] }
+      { "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|idle_prompt", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal notification", "timeout": 5 }] }
     ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal prompt", "timeout": 5 }] }
@@ -24,6 +24,15 @@
     ],
     "StopFailure": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal failed", "timeout": 5 }] }
+    ],
+    "PreCompact": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal compacting", "timeout": 5 }] }
+    ],
+    "PostCompact": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal compacted", "timeout": 5 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs\" signal ended" }] }
     ]
   }
 }

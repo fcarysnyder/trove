@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { blocks, splice } from './anchor.js';
 import { included, kindOf, loadSettings, mergeSettings, saveSettings } from './settings.js';
-import { agentAbove, alive, peerOf } from './presence.js';
+import { agentAbove, alive, hostApp, peerOf } from './presence.js';
 import { folderStateDir, inGit, openFolder, openSource, sha, withChanges } from './source.js';
 import { versionStore } from './versions.js';
 import { AGENT_LABELS, DEFAULT_DOC_TYPES, type Activity, type AgentId, type AgentInfo, type AgentWaiting, type BlockEdit, type Draft, type FileEntry, type GitInfo, type GitScope, type Question, type Settings, type SourceInfo, type SourceKind, type UnsavedEdit } from './types.js';
@@ -140,10 +140,12 @@ export function createApp(o: AppOptions): App {
   // streaming after another attached (Trove's terminal and a Claude desktop session, say) leaves them alone.
   // session: the Claude Code session that attached (its CLAUDE_CODE_SESSION_ID). The plugin's hooks report every
   // session working in this folder; Activity and the waiting state keep to this one (see `ours`).
-  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string; session?: string };
+  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string; session?: string; app?: string }; // app: the macOS app it runs in
   const to = () => (agent?.token ? ` for ${agent.token}` : '');
-  const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent =>
-    ({ id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}) });
+  const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent => {
+    const app = hostApp(pid);
+    return { id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}), ...(app ? { app } : {}) };
+  };
   const serving = o.agent === undefined ? (process.env.CLAUDECODE ? 'claude' : null) : o.agent;
   let agent: Agent | null = serving
     ? { ...attached(serving, undefined, agentAbove(process.pid, serving)), ...(process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {}) }
@@ -174,7 +176,7 @@ export function createApp(o: AppOptions): App {
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
   const agentInfo = (): AgentInfo => ({
-    ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere }
+    ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere, ...(agent.app ? { app: agent.app } : {}) }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
     waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(flying.size ? { now: [...flying.values()] } : {}),
   });
@@ -678,7 +680,18 @@ export function createApp(o: AppOptions): App {
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
     'POST /api/signal': (_, { kind, text, reply, end, error, notice, session, found }, req) => {
-      if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
+      if (!['permission', 'question', 'idle', 'login', 'working', 'ended'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login, working or ended' }];
+      // ended: the attached session itself quit (/exit, Ctrl-C, a closed window) or signed out. Only that exact session:
+      // a session that merely shares its process does not end the attached one.
+      if (kind === 'ended') {
+        if (!agent || typeof session !== 'string' || session !== agent.session) return [202, agentInfo()];
+        flying.clear();
+        note(text === 'logout' ? 'login' : 'detach', agent.label);
+        if (text === 'logout') signal = { waiting: 'login', since: new Date().toISOString() };
+        agent = null;
+        saveState();
+        return [200, agentInfo()];
+      }
       if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {

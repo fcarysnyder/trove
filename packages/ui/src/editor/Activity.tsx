@@ -2,7 +2,7 @@
 // this shows what each turn did. A row opens to the comments it was sent, its steps and its full result.
 import { AGENT_MODES, type Activity, type AgentMode, type Batch } from '@trove/core/types';
 import { marked } from '@trove/core/marked';
-import { AtSign, Bot, LogIn, Check, ChevronRight, FilePen, ShieldQuestion, X, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
+import { AtSign, Bot, LogIn, Check, ChevronRight, FilePen, FoldVertical, ShieldQuestion, X, FileText, Globe, MessageCircleQuestion, MessageSquarePlus, Pencil, Plug, Search, SquareTerminal, Unplug, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,7 @@ import { ago, nameOf } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { dismissQuestion, reveal, showEdits } from './actions';
 import { IconButton, useElapsed } from './bits';
-import { set, useNames, useStore } from './store';
+import { get, set, useNames, useStore } from './store';
 import { firstLine, turnsOf, type Divider, type Source, type Step, type Turn } from './turns';
 
 /** New turn endings since Activity was last open (this browser), for the tab's badge. */
@@ -64,7 +64,7 @@ function Markdown({ text }: { text: string }) {
   return <div className="block-body msg" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-const ICONS: Record<string, LucideIcon> = { Read: FileText, Edit: FilePen, MultiEdit: FilePen, Write: FilePen, NotebookEdit: FilePen, Grep: Search, Glob: Search, Bash: SquareTerminal, WebFetch: Globe, WebSearch: Globe, Released: Check, AskUserQuestion: MessageCircleQuestion, Agent: Bot, Task: Bot };
+const ICONS: Record<string, LucideIcon> = { Read: FileText, Edit: FilePen, MultiEdit: FilePen, Write: FilePen, NotebookEdit: FilePen, Grep: Search, Glob: Search, Bash: SquareTerminal, WebFetch: Globe, WebSearch: Globe, Released: Check, AskUserQuestion: MessageCircleQuestion, Agent: Bot, Task: Bot, Compact: FoldVertical };
 const VERBS: Record<string, string> = { Grep: 'Search', Glob: 'Find', Bash: 'Run', MultiEdit: 'Edit', NotebookEdit: 'Edit', WebFetch: 'Fetch', WebSearch: 'Search', AskUserQuestion: 'Ask', Task: 'Agent' };
 const SOURCES: Record<Source, [LucideIcon, string]> = { chat: [SquareTerminal, 'Terminal'], quote: [AtSign, 'Add to agent'], comment: [MessageSquarePlus, 'Comment'], explain: [MessageCircleQuestion, 'Explain'], edit: [Pencil, 'Your edit'], agent: [Bot, 'Agent'] };
 const span = (from: string, to: string) => {
@@ -224,6 +224,9 @@ const askedIn = (text?: string) => {
 async function openChat() {
   const t = window.trove;
   if (!t) return;
+  // The attached agent runs in another app (the Claude desktop app, a terminal app): that app, even with Trove's own terminal still open.
+  const host = get().source?.agentInfo?.app?.split('/').at(-1);
+  if (host && host !== 'Trove.app' && host !== 'Electron.app') return void t.showTerminal();
   const s = await t.pty.state().catch(() => null);
   if (s && s.exitCode === null) set({ drawer: true });
   else void t.showTerminal();

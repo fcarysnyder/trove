@@ -32,6 +32,19 @@ export function agentAbove(pid: number | null, id: AgentId): number | null {
   return null;
 }
 
+/** The macOS app the agent at `pid` runs under (Terminal, iTerm2, Claude, Trove…): its bundle, the nearest above the
+ * agent's own process. null off macOS or when none is found. */
+export function hostApp(pid: number | null): string | null {
+  for (let hops = 0; pid && pid > 1 && hops < 30; hops++) {
+    const line = out('ps', ['-o', 'ppid=', '-o', 'comm=', '-p', String(pid)])?.trim();
+    const [, ppid, comm] = line?.match(/^(\d+)\s+(.*)$/) ?? [];
+    if (!ppid) return null;
+    if (hops > 0) { const app = /^(\/.*?\.app)\//.exec(comm ?? '')?.[1]; if (app) return app; }
+    pid = Number(ppid);
+  }
+  return null;
+}
+
 export const alive = (pid: number) => {
   try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 };

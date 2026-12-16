@@ -725,6 +725,21 @@ async function agentCase(temps: string[]) {
   await call(port, 'POST', '/api/agent', { id: null });
   await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found, none attached', session: 's-attached', found: true });
   assert.notEqual(await last(), 'found, none attached', 'with no agent attached, a found session is not in Activity');
+  // SessionEnd: only the attached session's own end detaches it; a sign-out asks for sign-in.
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  const kinds = async () => (await call(port, 'GET', '/api/activity')).body.entries.map((e: { kind: string }) => e.kind).at(-1);
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'other', session: 's-other' })).status, 202);
+  assert.equal((await source()).agentInfo.id, 'claude', 'another session ending leaves the attached one');
+  await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'prompt_input_exit', session: 's-attached' });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.connected], ['detach', false], 'the attached session quitting detaches it');
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'logout', session: 's-attached' });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.waiting], ['login', 'login'], 'signing out asks for sign-in');
+  // PreCompact / PostCompact: a step in flight, then a finished one.
+  await call(port, 'POST', '/api/turn', { event: 'start', tool: 'Compact', text: 'automatic', use: 'compact:s1' });
+  assert.equal((await source()).agentInfo.now?.[0]?.tool, 'Compact', 'a compaction shows while it runs');
+  await call(port, 'POST', '/api/turn', { event: 'step', tool: 'Compact', text: 'automatic', use: 'compact:s1' });
+  assert.equal((await source()).agentInfo.now, undefined, 'and ends as a step');
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

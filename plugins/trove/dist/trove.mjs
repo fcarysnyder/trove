@@ -1593,6 +1593,19 @@ function agentAbove(pid, id) {
   }
   return null;
 }
+function hostApp(pid) {
+  for (let hops = 0; pid && pid > 1 && hops < 30; hops++) {
+    const line = out("ps", ["-o", "ppid=", "-o", "comm=", "-p", String(pid)])?.trim();
+    const [, ppid, comm] = line?.match(/^(\d+)\s+(.*)$/) ?? [];
+    if (!ppid) return null;
+    if (hops > 0) {
+      const app = /^(\/.*?\.app)\//.exec(comm ?? "")?.[1];
+      if (app) return app;
+    }
+    pid = Number(ppid);
+  }
+  return null;
+}
 var alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -1995,7 +2008,10 @@ function createApp(o) {
   const skipped = new Set(saved.skipped ?? []);
   const rejected = new Map(Object.entries(saved.rejected ?? {}));
   const to = () => agent?.token ? ` for ${agent.token}` : "";
-  const attached = (id, label, pid) => ({ id, label: label || AGENT_LABELS[id], at: (/* @__PURE__ */ new Date()).toISOString(), ...pid ? { pid } : {} });
+  const attached = (id, label, pid) => {
+    const app = hostApp(pid);
+    return { id, label: label || AGENT_LABELS[id], at: (/* @__PURE__ */ new Date()).toISOString(), ...pid ? { pid } : {}, ...app ? { app } : {} };
+  };
   const serving = o.agent === void 0 ? process.env.CLAUDECODE ? "claude" : null : o.agent;
   let agent = serving ? { ...attached(serving, void 0, agentAbove(process.pid, serving)), ...process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {} } : saved.agent ?? null;
   const foreign = /* @__PURE__ */ new Map();
@@ -2023,7 +2039,7 @@ function createApp(o) {
     if (signal2.waiting === "idle") unwait();
   };
   const agentInfo = () => ({
-    ...agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere } : { id: "other", label: AGENT_LABELS.other, connected: false, at: null },
+    ...agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere, ...agent.app ? { app: agent.app } : {} } : { id: "other", label: AGENT_LABELS.other, connected: false, at: null },
     waiting: signal2.waiting,
     ...signal2.text ? { waitingText: signal2.text } : {},
     since: signal2.since,
@@ -2612,7 +2628,16 @@ function createApp(o) {
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
     "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session, found }, req) => {
-      if (!["permission", "question", "idle", "login", "working"].includes(kind)) return [400, { error: "kind is permission, question, idle, login or working" }];
+      if (!["permission", "question", "idle", "login", "working", "ended"].includes(kind)) return [400, { error: "kind is permission, question, idle, login, working or ended" }];
+      if (kind === "ended") {
+        if (!agent || typeof session !== "string" || session !== agent.session) return [202, agentInfo()];
+        flying.clear();
+        note(text === "logout" ? "login" : "detach", agent.label);
+        if (text === "logout") signal2 = { waiting: "login", since: (/* @__PURE__ */ new Date()).toISOString() };
+        agent = null;
+        saveState();
+        return [200, agentInfo()];
+      }
       if (!ours(session, req, found)) return [202, agentInfo()];
       if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
       if (end === true) {
@@ -3594,6 +3619,19 @@ async function agentCase(temps) {
   await call(port, "POST", "/api/agent", { id: null });
   await call(port, "POST", "/api/turn", { event: "prompt", text: "found, none attached", session: "s-attached", found: true });
   assert.notEqual(await last(), "found, none attached", "with no agent attached, a found session is not in Activity");
+  await call(port, "POST", "/api/agent", { id: "claude", session: "s-attached" });
+  const kinds = async () => (await call(port, "GET", "/api/activity")).body.entries.map((e) => e.kind).at(-1);
+  assert.equal((await call(port, "POST", "/api/signal", { kind: "ended", text: "other", session: "s-other" })).status, 202);
+  assert.equal((await source()).agentInfo.id, "claude", "another session ending leaves the attached one");
+  await call(port, "POST", "/api/signal", { kind: "ended", text: "prompt_input_exit", session: "s-attached" });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.connected], ["detach", false], "the attached session quitting detaches it");
+  await call(port, "POST", "/api/agent", { id: "claude", session: "s-attached" });
+  await call(port, "POST", "/api/signal", { kind: "ended", text: "logout", session: "s-attached" });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.waiting], ["login", "login"], "signing out asks for sign-in");
+  await call(port, "POST", "/api/turn", { event: "start", tool: "Compact", text: "automatic", use: "compact:s1" });
+  assert.equal((await source()).agentInfo.now?.[0]?.tool, "Compact", "a compaction shows while it runs");
+  await call(port, "POST", "/api/turn", { event: "step", tool: "Compact", text: "automatic", use: "compact:s1" });
+  assert.equal((await source()).agentInfo.now, void 0, "and ends as a step");
   await app.close();
   ({ app, port } = await listen({ root, agent: "claude" }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ["Claude", true], "the serving agent is attached");
@@ -3860,7 +3898,7 @@ function stepOf(input) {
   return { event: "step", tool, text, ...diff, ...typeof input.agent_id === "string" ? { agent: String(input.agent_type ?? "agent") } : {}, ...typeof input.tool_use_id === "string" ? { use: input.tool_use_id } : {} };
 }
 var HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
-var NOTIFIED = { permission_prompt: "permission", elicitation_dialog: "question", idle_prompt: "idle" };
+var NOTIFIED = { permission_prompt: "permission", elicitation_dialog: "question", elicitation_url_dialog: "question", agent_needs_input: "question", idle_prompt: "idle" };
 async function signal(kind, values) {
   let input = {};
   if (!process.stdin.isTTY) {
@@ -3875,12 +3913,21 @@ async function signal(kind, values) {
     /** @type {keyof typeof NOTIFIED} */
     input.notification_type
   ] : kind === "permission" && input.tool_name === "AskUserQuestion" ? "question" : kind;
-  if (!["permission", "question", "idle", "working", "prompt", "tool", "step", "step-failed", "failed"].includes(what ?? "")) return;
+  if (!["permission", "question", "idle", "working", "prompt", "tool", "step", "step-failed", "failed", "ended", "compacting", "compacted"].includes(what ?? "")) return;
   const pinned = Number(values.port) || Number(process.env.TROVE_PORT);
   const root = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === "string" ? input.cwd : "");
   const port = pinned || (root ? (await running(root).catch(() => null))?.port : 0);
   if (!port) return;
   const post = (path, body) => call(port, "POST", path, { ...body, ...typeof input.session_id === "string" ? { session: input.session_id } : {}, ...pinned ? {} : { found: true } });
+  if (what === "ended") {
+    if (input.reason !== "clear" && input.reason !== "resume") await post("/api/signal", { kind: "ended", text: String(input.reason ?? "other") });
+    return;
+  }
+  if (what === "compacting" || what === "compacted") {
+    const use = `compact:${input.session_id ?? ""}`;
+    await post("/api/turn", { event: what === "compacting" ? "start" : "step", tool: "Compact", text: input.trigger === "auto" ? "automatic" : "", use });
+    return;
+  }
   if (what === "step") {
     const step = stepOf(input);
     if (step) await post("/api/turn", step);

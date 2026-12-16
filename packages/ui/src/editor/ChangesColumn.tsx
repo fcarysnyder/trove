@@ -208,8 +208,10 @@ function AgentStatus({ session }: { session: Session | null }) {
   const { name, state, needs, connected, running } = useAgentState(session);
   const bridge = window.trove;
   const [app, setApp] = useState<string | null>(null);
+  // Where the agent waits: the app it runs in (the Claude desktop app, a terminal app), else the one agents start in.
+  const host = source?.agentInfo?.app?.split('/').at(-1)?.replace(/\.app$/, '');
   useEffect(() => { void bridge?.terminals().then((t) => setApp(t.current === 'Trove' ? null : t.current), () => {}); }, [needs]);
-  const outside = needs && !running ? app : null;
+  const outside = needs && !running ? (host && host !== 'Trove' && host !== 'Electron' ? host : app) : null;
   const start = (tool: AgentTool) => {
     if (source) bridge!.open({ path: source.root, agent: tool, kind: source.kind }).catch(openError);
   };
