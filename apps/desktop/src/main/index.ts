@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type OpenDialogOptions } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -376,17 +376,26 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
 // connecting adds a turn to that session instead of a new session to the user's list. Keyed by kind and root, since a
 // repository and the same folder opened as a folder are two sources.
 // ponytail: a /clear in the terminal moves Claude to a new id this file never learns, so the next start resumes the
-// one before it; learn the id from the hooks' session_id if that bites. Codex starts fresh each time.
+// one before it; learn the id from the hooks' session_id if that bites. Codex starts fresh each time: the Codex CLI
+// Trove supports has no way to resume a session.
 const claudeSessionsFile = () => join(app.getPath('userData'), 'claude-sessions.json');
 function sessionFlags(s: SourceWindow, tool: AgentTool): string {
   if (tool !== 'claude') return '';
   const key = `${s.kind}:${s.root}`;
   let ids: Record<string, string> = {};
   try { ids = JSON.parse(readFileSync(claudeSessionsFile(), 'utf8')) ?? {}; } catch { /* first start */ }
-  if (ids[key] && claudeSaved(ids[key])) return `--resume ${ids[key]}`;
+  const last = ids[key] && claudeSaved(ids[key]) ? ids[key] : null;
+  if (last && !claudeRunning(last)) return `--resume ${last}`;
+  // Still open in a terminal Trove started before a relaunch: two processes writing one session would interleave its
+  // transcript, so branch a copy (same history, new id) and make that the one Trove resumes from now on.
   ids[key] = randomUUID();
   writeFileSync(claudeSessionsFile(), JSON.stringify(ids, null, 2));
-  return `--session-id ${ids[key]}`;
+  return last ? `--resume ${last} --fork-session --session-id ${ids[key]}` : `--session-id ${ids[key]}`;
+}
+
+/** Whether a process is running Claude session `id`: Trove starts it with the id on its command line. */
+function claudeRunning(id: string): boolean {
+  try { return execFileSync('ps', ['-Ao', 'args'], { encoding: 'utf8' }).includes(id); } catch { return false; }
 }
 
 /** Whether Claude Code saved session `id` (its transcript, under any project): only then can it be resumed. */
