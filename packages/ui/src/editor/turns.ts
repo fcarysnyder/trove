@@ -76,7 +76,8 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       queued.push(t);
     } else if (e.kind === 'step') {
       if (setup) continue;
-      if (!open) { open = queued.shift() ?? make(e, 'Claude worked', 'running'); open.state = 'running'; }
+      // A step with no prompt before it: a /compact typed in the terminal (the hooks skip the command itself), else work the agent began alone.
+      if (!open) { open = queued.shift() ?? make(e, e.tool === 'Compact' ? 'Compacted the conversation' : 'Claude worked', 'running'); open.state = 'running'; }
       open.steps.push({ id: e.id, tool: e.tool ?? 'Tool', text: e.text, at: e.at, added: e.added, removed: e.removed, failed: e.failed, error: e.error, agent: e.agent });
       if (e.tool && EDITS.has(e.tool) && e.text && !e.failed) touch(open, e.text);
     } else if (e.kind === 'end') {
@@ -119,7 +120,7 @@ export function turnsOf(entries: Activity[]): FeedItem[] {
       if (setting) setting.who = e.text; // the setup row says so when it ends
       else { divider(e, `${e.text} connected to Trove`); (out.at(-1) as Divider).link = 'connected'; }
     }
-    else if (e.kind === 'event') divider(e, /^pr \w+:/.test(e.text) ? 'Asked for a pull request' : e.text);
+    else if (e.kind === 'event') divider(e, /^pr \w+(?: for \w+)?:/.test(e.text) ? 'Asked for a pull request' : e.text);
   }
   return out;
 }

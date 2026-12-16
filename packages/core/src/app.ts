@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { blocks, splice } from './anchor.js';
 import { included, kindOf, loadSettings, mergeSettings, saveSettings } from './settings.js';
-import { agentAbove, alive, peerOf } from './presence.js';
+import { agentAbove, alive, hostApp, peerOf } from './presence.js';
 import { folderStateDir, inGit, openFolder, openSource, sha, withChanges } from './source.js';
 import { versionStore } from './versions.js';
 import { AGENT_LABELS, DEFAULT_DOC_TYPES, type Activity, type AgentId, type AgentInfo, type AgentWaiting, type BlockEdit, type Draft, type FileEntry, type GitInfo, type GitScope, type Question, type Settings, type SourceInfo, type SourceKind, type UnsavedEdit } from './types.js';
@@ -136,11 +136,36 @@ export function createApp(o: AppOptions): App {
   // (POST /api/agent), cleared by `trove detach`. Connected while its process lives (presence.ts); one
   // whose process could not be found is connected until it detaches or this server stops, so an attach
   // saved by an earlier run (or an older Trove, which kept no pid) does not show as connected.
-  type Agent = { id: AgentId; label: string; at: string; pid?: number };
-  const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent =>
-    ({ id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}) });
+  // token: given to each `trove attach`. Notices for the agent name it (`batch <id> for <token>:`), so an agent still
+  // streaming after another attached (Trove's terminal and a Claude desktop session, say) leaves them alone.
+  // session: the Claude Code session that attached (its CLAUDE_CODE_SESSION_ID). The plugin's hooks report every
+  // session working in this folder; Activity and the waiting state keep to this one (see `ours`).
+  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string; session?: string; app?: string }; // app: the macOS app it runs in
+  const to = () => (agent?.token ? ` for ${agent.token}` : '');
+  const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent => {
+    const app = hostApp(pid);
+    return { id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}), ...(app ? { app } : {}) };
+  };
   const serving = o.agent === undefined ? (process.env.CLAUDECODE ? 'claude' : null) : o.agent;
-  let agent: Agent | null = serving ? attached(serving, undefined, agentAbove(process.pid, serving)) : saved.agent ?? null;
+  let agent: Agent | null = serving
+    ? { ...attached(serving, undefined, agentAbove(process.pid, serving)), ...(process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {}) }
+    : saved.agent ?? null;
+  // Sessions found not to be the attached agent's process, so each is looked up once. A session that is turns out to be
+  // the same process after a /clear, and becomes the attached session.
+  const foreign = new Map<string, boolean>();
+  // found: the report came from a session that looked this server up by its folder rather than being started by it, so
+  // it counts only as the attached session; without an attached session there is nothing to match it to.
+  const ours = (session: unknown, req: IncomingMessage | undefined, found?: unknown) => {
+    if (found === true && (!agent?.session || typeof session !== 'string' || !session)) return false;
+    if (!agent?.session || typeof session !== 'string' || !session || session === agent.session) return true;
+    let other = foreign.get(session);
+    if (other === undefined) {
+      other = !(agent.pid && req && agentAbove(peerOf(req.socket.remotePort!), agent.id) === agent.pid);
+      foreign.set(session, other);
+    }
+    if (!other) { agent.session = session; saveState(); }
+    return !other;
+  };
   let attachedHere = !!serving;
   // What the agent waits on the user for, from its hooks or the desktop's terminal (POST /api/signal). Memory only.
   let signal: { waiting: AgentWaiting | null; text?: string; since: string | null } = { waiting: null, since: null };
@@ -151,7 +176,7 @@ export function createApp(o: AppOptions): App {
   // The user wrote or sent something: an agent whose turn ended is about to work again.
   const resumed = () => { if (signal.waiting === 'idle') unwait(); };
   const agentInfo = (): AgentInfo => ({
-    ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere }
+    ...(agent ? { id: agent.id, label: agent.label, at: agent.at, connected: agent.pid ? alive(agent.pid) : attachedHere, ...(agent.app ? { app: agent.app } : {}) }
       : { id: 'other' as const, label: AGENT_LABELS.other, connected: false, at: null }),
     waiting: signal.waiting, ...(signal.text ? { waitingText: signal.text } : {}), since: signal.since, ...(flying.size ? { now: [...flying.values()] } : {}),
   });
@@ -280,7 +305,7 @@ export function createApp(o: AppOptions): App {
     follow();
   }
   // Lines other routes append to the events log join the activity, stamped when this run first reads
-  // them; batch notices are left to the batches log, which says more.
+  // them; batch notices are left to the batches log, which says more, and attach notices to the attach entry.
   const size = (f: string) => { try { return statSync(f).size; } catch { return 0; } };
   let eventsAt = size(files.events);
   function follow() {
@@ -290,7 +315,7 @@ export function createApp(o: AppOptions): App {
     const tail = readFileSync(files.events).subarray(eventsAt);
     const end = tail.lastIndexOf(10) + 1; // a line still being written waits
     eventsAt += end;
-    for (const line of tail.subarray(0, end).toString('utf8').split('\n')) if (line && !/^(batch|message) /.test(line)) note('event', line);
+    for (const line of tail.subarray(0, end).toString('utf8').split('\n')) if (line && !/^(batch|message|attach) /.test(line)) note('event', line);
   }
 
   const port = () => { const a = server.address(); return a && typeof a === 'object' ? a.port : 0; };
@@ -561,7 +586,7 @@ export function createApp(o: AppOptions): App {
       resumed();
       saveDrafts(keep);
       // A notice, not the batch itself: a long line is cut short on its way to the agent.
-      const notice = `batch ${id}: ${items.length} ${items.length === 1 ? 'comment' : 'comments'} on ${sentPaths.size} ${sentPaths.size === 1 ? 'file' : 'files'}. Read it with: grep -F ${id} '${files.batches}'`;
+      const notice = `batch ${id}${to()}: ${items.length} ${items.length === 1 ? 'comment' : 'comments'} on ${sentPaths.size} ${sentPaths.size === 1 ? 'file' : 'files'}. Read it with: grep -F ${id} '${files.batches}'`;
       appendFileSync(files.events, `${notice}\n`);
       log(notice);
       return [200, { id, comments: items.length, files: sentPaths.size, locked: changed }];
@@ -574,7 +599,7 @@ export function createApp(o: AppOptions): App {
       const staged = rows.filter((f) => f.staged && !f.committed).length;
       if (!staged) return [400, { error: 'nothing staged' }];
       const id = randomUUID().slice(0, 8);
-      const notice = `pr ${id}: the review is done; commit the ${staged} staged ${staged === 1 ? 'file' : 'files'} and open a pull request.`;
+      const notice = `pr ${id}${to()}: the review is done; commit the ${staged} staged ${staged === 1 ? 'file' : 'files'} and open a pull request.`;
       appendFileSync(files.events, `${notice}\n`);
       log(notice);
       return [200, { id, files: staged }];
@@ -612,7 +637,7 @@ export function createApp(o: AppOptions): App {
       const e = note('message', '', { from, body: text.trim(), ...(re ? { re } : {}), ...(rels.length ? { paths: rels } : {}) });
       if (from === 'user') resumed();
       if (from === 'user' && !typed) {
-        const notice = `message ${e.id}: from the reviewer${re ? `, re ${re}` : ''}. Read it with: grep -F ${e.id} '${files.activity}'`;
+        const notice = `message ${e.id}${to()}: from the reviewer${re ? `, re ${re}` : ''}. Read it with: grep -F ${e.id} '${files.activity}'`;
         appendFileSync(files.events, `${notice}\n`);
         log(notice);
       }
@@ -654,8 +679,20 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end, error, notice }) => {
-      if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
+    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session, found }, req) => {
+      if (!['permission', 'question', 'idle', 'login', 'working', 'ended'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login, working or ended' }];
+      // ended: the attached session itself quit (/exit, Ctrl-C, a closed window) or signed out. Only that exact session:
+      // a session that merely shares its process does not end the attached one.
+      if (kind === 'ended') {
+        if (!agent || typeof session !== 'string' || session !== agent.session) return [202, agentInfo()];
+        flying.clear();
+        note(text === 'logout' ? 'login' : 'detach', agent.label);
+        if (text === 'logout') signal = { waiting: 'login', since: new Date().toISOString() };
+        agent = null;
+        saveState();
+        return [200, agentInfo()];
+      }
+      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
         flying.clear();
@@ -669,7 +706,8 @@ export function createApp(o: AppOptions): App {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use }) => {
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use, session, found }, req) => {
+      if (!ours(session, req, found)) return [202, agentInfo()]; // another session in this folder: not in Activity
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
       if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
         || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string') || (use !== undefined && typeof use !== 'string'))
@@ -709,17 +747,26 @@ export function createApp(o: AppOptions): App {
       execFile(OPENER, [url], () => {});
       return [200, { url }];
     },
-    'POST /api/agent': (_, { id, label }, req) => {
+    'POST /api/agent': (_, { id, label, session }, req) => {
       if (id !== null && !Object.hasOwn(AGENT_LABELS, id)) return [400, { error: 'id is claude, codex, other or null' }];
       if (label !== undefined && (typeof label !== 'string' || label.length > 40)) return [400, { error: 'label is a short string' }];
+      if (session !== undefined && (typeof session !== 'string' || session.length > 100)) return [400, { error: 'session is a short string' }];
       if (id === null && agent) note('detach', agent.label);
-      agent = id === null ? null : attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id));
+      foreign.clear();
+      agent = id === null ? null
+        : { ...attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id)), token: randomUUID().slice(0, 8), ...(session ? { session } : {}) };
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
       flying.clear();
       saveState();
-      if (agent) note('attach', agent.label);
-      return [200, agentInfo()];
+      if (agent) {
+        note('attach', agent.label);
+        // Written before the new agent starts its `tail -n0`, so only agents already streaming read it.
+        const notice = `attach ${agent.token}: ${agent.label} handles this Trove from now on. An agent that attached as anything else stops streaming.`;
+        appendFileSync(files.events, `${notice}\n`);
+        log(notice);
+      }
+      return [200, { ...agentInfo(), ...(agent ? { token: agent.token } : {}) }];
     },
     'GET /api/git': () => [200, git()],
     // The same as running `git switch <branch>` by hand, no more: no stash, no discard. Git itself

@@ -97,12 +97,12 @@ function stepOf(/** @type {any} */ input) {
 const HOUSEKEEPING = /^\/(login|logout|clear|exit|quit|help|status|model|config|resume|cost|doctor|permissions|hooks|mcp|plugin|theme|compact|context|memory|usage|agents|add-dir|export|ide|vim|rewind|fast|effort|stats|tasks|skills|output-style|statusline|upgrade|terminal-setup|release-notes|bug|feedback|rename|copy)(?=\s|$)/;
 
 // A Claude Code Notification's type -> what the page shows; other types are not signals.
-const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', idle_prompt: 'idle' };
+const NOTIFIED = { permission_prompt: 'permission', elicitation_dialog: 'question', elicitation_url_dialog: 'question', agent_needs_input: 'question', idle_prompt: 'idle' };
 
 /**
- * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells the desktop's server
- * (TROVE_PORT, set only on the agent it starts in its terminal, or --port) what that agent is doing. Any other
- * session in the same project, like Claude Desktop's, is not Trove's agent and is ignored. Always exits 0
+ * `signal <kind>`, run by the plugin's hooks in every Claude Code session, Trove or not: tells a Trove server what
+ * that session is doing. The server is TROVE_PORT (set on the agent the desktop starts in its terminal) or --port,
+ * else the one serving the session's folder; the server keeps only the attached session's reports. Always exits 0
  * and prints nothing: a hook's output would reach the session, and most sessions have no Trove server.
  */
 async function signal(/** @type {string | undefined} */ kind, /** @type {{root: string, port?: string}} */ values) {
@@ -116,27 +116,42 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   }
   // AskUserQuestion's prompt is a question, not a permission.
   const what = kind === 'notification' ? NOTIFIED[/** @type {keyof typeof NOTIFIED} */ (input.notification_type)] : kind === 'permission' && input.tool_name === 'AskUserQuestion' ? 'question' : kind;
-  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
-  const port = Number(values.port) || Number(process.env.TROVE_PORT);
+  if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed', 'ended', 'compacting', 'compacted'].includes(what ?? '')) return;
+  // Trove's own terminal names its server; any other session (a terminal app, the Claude desktop app) finds the one
+  // serving its folder, and the server keeps only the session that attached (found).
+  const pinned = Number(values.port) || Number(process.env.TROVE_PORT);
+  const root = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === 'string' ? input.cwd : '');
+  const port = pinned || (root ? (await running(root).catch(() => null))?.port : 0);
   if (!port) return;
-  if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
-  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
+  // session: which Claude session this is, so the server keeps to the one attached and drops other sessions in the folder.
+  const post = (/** @type {string} */ path, /** @type {object} */ body) =>
+    call(port, 'POST', path, { ...body, ...(typeof input.session_id === 'string' ? { session: input.session_id } : {}), ...(pinned ? {} : { found: true }) });
+  // SessionEnd: /clear and /resume carry on in a new session, so only a real exit or sign-out ends the attached one.
+  if (what === 'ended') { if (input.reason !== 'clear' && input.reason !== 'resume') await post('/api/signal', { kind: 'ended', text: String(input.reason ?? 'other') }); return; }
+  // PreCompact / PostCompact: a compaction runs for a while with no tool calls, so it shows as a step in flight.
+  if (what === 'compacting' || what === 'compacted') {
+    const use = `compact:${input.session_id ?? ''}`;
+    await post('/api/turn', { event: what === 'compacting' ? 'start' : 'step', tool: 'Compact', text: input.trigger === 'auto' ? 'automatic' : '', use });
+    return;
+  }
+  if (what === 'step') { const step = stepOf(input); if (step) await post('/api/turn', step); return; }
+  if (what === 'tool') { const step = stepOf(input); if (step) await post('/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
   if (what === 'step-failed') {
     const step = stepOf(input);
     const error = (typeof input.error === 'string' ? input.error.trim().split('\n')[0] : '') || (input.is_interrupt === true ? 'interrupted' : '');
-    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
+    if (step) await post('/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
     return;
   }
   if (what === 'prompt') {
-    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
-    await call(port, 'POST', '/api/signal', { kind: 'working' });
+    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await post('/api/turn', { event: 'prompt', text: input.prompt });
+    await post('/api/signal', { kind: 'working' });
     return;
   }
   if (what === 'failed') {
     const reply = lastReply(input);
     // error is the category (rate_limit); error_details says what happened (429 Too Many Requests).
     const error = [input.error, input.error_details].filter((x) => typeof x === 'string' && x.trim()).join(': ') || 'error';
-    await call(port, 'POST', '/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
+    await post('/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
     return;
   }
   // AskUserQuestion: every question it asks, one per line.
@@ -147,7 +162,7 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   const end = kind === 'idle'; // the Stop hook: the turn is over, with its answer
   const reply = end ? lastReply(input) : undefined;
   // notice: a Notification, whose generic message must not replace the prompt's own text.
-  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}), ...(kind === 'notification' ? { notice: true } : {}) });
+  await post('/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}), ...(kind === 'notification' ? { notice: true } : {}) });
 }
 
 async function main() {
@@ -208,11 +223,14 @@ async function main() {
       return;
     }
     try {
+      let token = '';
       if (command !== 'info') {
-        const r = await call(port, 'POST', '/api/agent', { id: command === 'attach' ? values.agent : null });
+        const session = command === 'attach' ? process.env.CLAUDE_CODE_SESSION_ID : undefined; // Claude Code sets it for its tools
+        const r = await call(port, 'POST', '/api/agent', { id: command === 'attach' ? values.agent : null, ...(session ? { session } : {}) });
         if (r.status !== 200) throw new Error(`port ${port} is not a Trove server`);
+        token = r.body?.token ?? '';
       }
-      console.log(command === 'detach' ? `detached from port ${port}` : await firstLine(port));
+      console.log(command === 'detach' ? `detached from port ${port}` : `${token ? `attached as ${token}; ` : ''}${await firstLine(port)}`);
     } catch (/** @type {any} */ error) {
       console.log(error.code === 'ECONNREFUSED' ? `nothing is serving on port ${port}: start one with trove serve, or pass the right --port` : `${command} failed: ${error.message}`);
       process.exitCode = 1;

@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -28,7 +28,15 @@ test('the bundle builds, serves a repository and prints the done command', async
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).kind).toBe('git');
     const run = (...a: string[]) => spawnSync(process.execPath, [bundle, ...a, '--port', String(port)], { encoding: 'utf8' });
     expect(run('info').stdout.trim()).toBe(line);
-    expect(run('attach', '--agent', 'codex').stdout.trim()).toBe(line);
+    // One agent at a time: each attach gets a token and announces it to whoever is already streaming; notices name the latest.
+    const attach = (agent: string) => run('attach', '--agent', agent).stdout.trim().match(/^attached as (\w{8}); (.*)$/)!;
+    const [, first, attachLine] = attach('claude');
+    expect(attachLine).toBe(line);
+    const [, second] = attach('codex');
+    expect(second).not.toBe(first);
+    const events = () => readFileSync(line.match(/notices in (.*?); /)![1], 'utf8');
+    expect(events()).toContain(`attach ${first}: Claude handles this Trove from now on.`);
+    expect(events()).toContain(`attach ${second}: Codex handles this Trove from now on.`);
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).agentInfo).toMatchObject({ id: 'codex', label: 'Codex', connected: true });
     run('detach');
     expect((await (await fetch(`http://127.0.0.1:${port}/api/source`)).json()).agentInfo.connected).toBe(false);
@@ -59,6 +67,30 @@ test('the bundle builds, serves a repository and prints the done command', async
     expect((await waiting()).waiting).toBe('idle');
     hook('permission', { tool_name: 'Bash' }, false); // another Claude session in the same project is not Trove's agent
     expect((await waiting()).waiting).toBe('idle');
+    // attach records Claude's session from its environment; the hooks pass theirs, and only the attached one counts.
+    // Not when the tests themselves run inside Claude Code: attach and hook then share its process, which the server
+    // rightly reads as one session after a /clear.
+    if (!process.env.CLAUDECODE) {
+      spawnSync(process.execPath, [bundle, 'attach', '--agent', 'claude', '--port', String(port)], { encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: 's-mine' } });
+      hook('permission', { tool_name: 'Bash', session_id: 's-other' });
+      expect((await waiting()).waiting).toBe(null);
+      hook('permission', { tool_name: 'Bash', session_id: 's-mine' });
+      expect((await waiting()).waiting).toBe('permission');
+      // A session outside Trove's terminal (no TROVE_PORT) finds the server by its folder, and counts if it is the attached one.
+      hook('idle', { session_id: 's-other' }, false);
+      expect((await waiting()).waiting).toBe('permission');
+      hook('idle', { session_id: 's-mine' }, false);
+      expect((await waiting()).waiting).toBe('idle');
+      // SessionEnd: /clear carries on in a new session; quitting detaches.
+      hook('ended', { session_id: 's-mine', reason: 'clear' });
+      expect((await waiting()).connected).toBe(true);
+      hook('compacting', { session_id: 's-mine', trigger: 'auto' });
+      expect((await waiting()).now?.[0]).toMatchObject({ tool: 'Compact', text: 'automatic' });
+      hook('compacted', { session_id: 's-mine', trigger: 'auto' });
+      expect((await waiting()).now).toBeUndefined();
+      hook('ended', { session_id: 's-mine', reason: 'prompt_input_exit' });
+      expect((await waiting()).connected).toBe(false);
+    }
     const again = spawnSync(process.execPath, [bundle, 'serve', '--root', root, '--port', '0'], { encoding: 'utf8' });
     expect(again.stdout.trim()).toBe(`Trove is already serving this repository at http://127.0.0.1:${port} (trove serve).\n`
       + `Attach with: trove attach --port ${port} --agent claude. Pass --force to start another.`);

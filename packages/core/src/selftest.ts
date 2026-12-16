@@ -618,15 +618,18 @@ async function agentCase(temps: string[]) {
   assert.equal((await call(port, 'POST', '/api/agent', { id: 'cursor' })).status, 400);
   const codex = await call(port, 'POST', '/api/agent', { id: 'codex' });
   assert.deepEqual([codex.status, codex.body.id, codex.body.label, codex.body.connected], [200, 'codex', 'Codex', true]);
-  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codex.body, 'other'], '/api/source reflects it');
+  const { token, ...codexInfo } = codex.body; // the token is the attacher's own: the page never sees it
+  assert.match(token, /^\w{8}$/);
+  assert.deepEqual([(await source()).agentInfo, (await source()).agent], [codexInfo, 'other'], '/api/source reflects it');
   const anchor = { quote: 'Text', prefix: '', suffix: '', path: [], raw: '' };
   await call(port, 'POST', '/api/drafts', { path: 'a.md', drafts: [{ kind: 'change', note: 'n', anchor }] });
   const sent = (await call(port, 'POST', '/api/send', {})).body;
+  assert.match(readFileSync((await source()).eventsLog, 'utf8'), new RegExp(`^batch ${sent.id} for ${token}: `, 'm'), 'a batch names the agent it is for');
   const hash = sha(readFileSync(join(root, 'a.md'), 'utf8'));
   assert.equal((await call(port, 'POST', '/api/accept', { path: 'a.md', hash })).body.error, 'Codex is working on this file', 'BUSY names it');
   await call(port, 'POST', '/api/agent', { id: 'other', label: 'Cursor' });
   assert.equal((await call(port, 'POST', '/api/accept', { path: 'a.md', hash })).body.error, 'Cursor is working on this file', 'a label of its own');
-  const claude = (await call(port, 'POST', '/api/agent', { id: 'claude' })).body;
+  const { token: _, ...claude } = (await call(port, 'POST', '/api/agent', { id: 'claude' })).body;
   await app.close();
   ({ app, port } = await listen(opts));
   assert.deepEqual([(await source()).agentInfo, (await source()).agent], [{ ...claude, connected: false }, 'claude'],
@@ -703,6 +706,40 @@ async function agentCase(temps: string[]) {
   await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit' });
   assert.equal((await source()).agentInfo.waiting, null, 'the tool ran, so its prompt was answered');
   assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', error: 7 })).status, 400);
+  // The hooks report every Claude session in the folder; once one attaches with its session, the others are left out.
+  assert.equal((await call(port, 'POST', '/api/agent', { id: 'claude', session: 7 })).status, 400);
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  const last = async () => (await call(port, 'GET', '/api/activity')).body.entries.at(-1).text;
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'elsewhere', session: 's-other' })).status, 202);
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', session: 's-other' })).status, 202);
+  assert.notEqual(await last(), 'elsewhere', 'another session stays out of Activity');
+  assert.equal((await source()).agentInfo.waiting, null, 'and out of the waiting state');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'here', session: 's-attached' });
+  assert.equal(await last(), 'here', 'the attached session is in');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'no session' });
+  assert.equal(await last(), 'no session', 'a report without a session (an older plugin) still counts');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found, no session', found: true });
+  assert.equal(await last(), 'no session', 'a session that found this server by its folder counts only with its session');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found', session: 's-attached', found: true });
+  assert.equal(await last(), 'found', 'and does when it is the attached one');
+  await call(port, 'POST', '/api/agent', { id: null });
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'found, none attached', session: 's-attached', found: true });
+  assert.notEqual(await last(), 'found, none attached', 'with no agent attached, a found session is not in Activity');
+  // SessionEnd: only the attached session's own end detaches it; a sign-out asks for sign-in.
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  const kinds = async () => (await call(port, 'GET', '/api/activity')).body.entries.map((e: { kind: string }) => e.kind).at(-1);
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'other', session: 's-other' })).status, 202);
+  assert.equal((await source()).agentInfo.id, 'claude', 'another session ending leaves the attached one');
+  await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'prompt_input_exit', session: 's-attached' });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.connected], ['detach', false], 'the attached session quitting detaches it');
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  await call(port, 'POST', '/api/signal', { kind: 'ended', text: 'logout', session: 's-attached' });
+  assert.deepEqual([await kinds(), (await source()).agentInfo.waiting], ['login', 'login'], 'signing out asks for sign-in');
+  // PreCompact / PostCompact: a step in flight, then a finished one.
+  await call(port, 'POST', '/api/turn', { event: 'start', tool: 'Compact', text: 'automatic', use: 'compact:s1' });
+  assert.equal((await source()).agentInfo.now?.[0]?.tool, 'Compact', 'a compaction shows while it runs');
+  await call(port, 'POST', '/api/turn', { event: 'step', tool: 'Compact', text: 'automatic', use: 'compact:s1' });
+  assert.equal((await source()).agentInfo.now, undefined, 'and ends as a step');
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');

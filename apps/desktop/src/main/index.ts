@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type OpenDialogOptions } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -20,8 +20,7 @@ const MAX_RECENTS = 20;
 // On the Mac the page draws its own title strip (TitleStrip in the UI) with the traffic lights in it.
 const frame = process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 10 } } : {};
 
-// claude: the Claude Code session this window started, so starting again after Stop resumes it.
-interface SourceWindow { win: BrowserWindow; core: App; path: string; root: string; port: number; kind: SourceKind; pty: Pty | null; claude?: string }
+interface SourceWindow { win: BrowserWindow; core: App; path: string; root: string; port: number; kind: SourceKind; pty: Pty | null }
 /** The window's agent terminal: running while `exitCode` is null; after exit it stays for its tail. */
 interface Pty { proc: IPty; tool: AgentTool; tail: string; exitCode: number | null }
 const sources = new Set<SourceWindow>();
@@ -317,7 +316,7 @@ async function launchAgent(tool: AgentTool, s: SourceWindow): Promise<void> {
   const t = terminal();
   if (t === 'Trove') return startPty(s, tool, 80, 24); // the page resizes it to the pane when it attaches
   const script = join(app.getPath('temp'), `trove-${tool}-${s.port}.command`);
-  writeFileSync(script, `#!/bin/sh\n${attachCommand(tool, s.root, s.port, true, agentMode(), '', PLUGIN)}\n`);
+  writeFileSync(script, `#!/bin/sh\n${attachCommand(tool, s.root, s.port, true, agentMode(), sessionFlags(s, tool), PLUGIN)}\n`);
   chmodSync(script, 0o755);
   await run('open', TERMINAL_ARGS[t](script)).catch((e: { stderr?: string; message: string }) => {
     throw new Error(`${t} did not open: ${(e.stderr || e.message).trim()}`);
@@ -337,13 +336,7 @@ const SIGNED_OUT = /run \/login|Not logged in|Invalid API key|codex login/i;
 /** The agent in the login shell (the PATH `tools()` found it on), in the repository. One per window. */
 function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number): void {
   if (s.pty && s.pty.exitCode === null) return;
-  // Claude Code: the first start names its session, a start after Stop resumes it. ponytail: Codex starts fresh each time,
-  // and the id lives with the window (an app restart starts fresh too).
-  let flags = '';
-  if (tool === 'claude') {
-    flags = s.claude && claudeSaved(s.claude) ? `--resume ${s.claude}` : `--session-id ${(s.claude = randomUUID())}`;
-  }
-  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), flags, PLUGIN)], {
+  const proc = pty.spawn(process.env.SHELL || '/bin/zsh', ['-ilc', attachCommand(tool, s.root, s.port, true, agentMode(), sessionFlags(s, tool), PLUGIN)], {
     // TROVE_PORT: the plugin's hooks reach this window's server, even for a folder inside a repository.
     cwd: s.root, cols, rows, name: 'xterm-256color', env: { ...process.env, COLORTERM: 'truecolor', TROVE_PORT: String(s.port) },
   });
@@ -377,6 +370,32 @@ function startPty(s: SourceWindow, tool: AgentTool, cols: number, rows: number):
     if (s.pty === session && !quitting) void call(s.port, 'GET', '/api/source').then((r) => (r.body?.agentInfo?.connected ? null : call(s.port, 'POST', '/api/agent', { id: null }))).catch(() => {});
   });
   s.pty = session;
+}
+
+// One Claude Code session per source, kept across Stop, new windows and app restarts: every start resumes it, so
+// connecting adds a turn to that session instead of a new session to the user's list. Keyed by kind and root, since a
+// repository and the same folder opened as a folder are two sources.
+// ponytail: a /clear in the terminal moves Claude to a new id this file never learns, so the next start resumes the
+// one before it; learn the id from the hooks' session_id if that bites. Codex starts fresh each time: the Codex CLI
+// Trove supports has no way to resume a session.
+const claudeSessionsFile = () => join(app.getPath('userData'), 'claude-sessions.json');
+function sessionFlags(s: SourceWindow, tool: AgentTool): string {
+  if (tool !== 'claude') return '';
+  const key = `${s.kind}:${s.root}`;
+  let ids: Record<string, string> = {};
+  try { ids = JSON.parse(readFileSync(claudeSessionsFile(), 'utf8')) ?? {}; } catch { /* first start */ }
+  const last = ids[key] && claudeSaved(ids[key]) ? ids[key] : null;
+  if (last && !claudeRunning(last)) return `--resume ${last}`;
+  // Still open in a terminal Trove started before a relaunch: two processes writing one session would interleave its
+  // transcript, so branch a copy (same history, new id) and make that the one Trove resumes from now on.
+  ids[key] = randomUUID();
+  writeFileSync(claudeSessionsFile(), JSON.stringify(ids, null, 2));
+  return last ? `--resume ${last} --fork-session --session-id ${ids[key]}` : `--session-id ${ids[key]}`;
+}
+
+/** Whether a process is running Claude session `id`: Trove starts it with the id on its command line. */
+function claudeRunning(id: string): boolean {
+  try { return execFileSync('ps', ['-Ao', 'args'], { encoding: 'utf8' }).includes(id); } catch { return false; }
 }
 
 /** Whether Claude Code saved session `id` (its transcript, under any project): only then can it be resumed. */
@@ -765,7 +784,12 @@ ipcMain.on('trove:attention', (e, on: unknown) => {
   badge();
 });
 // The terminal app agents start in, to the front: the agent there is waiting on the user.
-ipcMain.handle('trove:showTerminal', async () => {
+// The app the window's agent runs in (the Claude desktop app, a terminal app), as its server found it; else the
+// terminal app agents start in. Never Trove itself: its own terminal is the drawer.
+ipcMain.handle('trove:showTerminal', async (e) => {
+  const s = own(e);
+  const app: unknown = s ? (await call(s.port, 'GET', '/api/source').catch(() => null))?.body?.agentInfo?.app : undefined;
+  if (typeof app === 'string' && /^\/.+\.app$/.test(app) && !process.execPath.startsWith(`${app}/`) && existsSync(app)) return void await run('open', ['-a', app]);
   const t = terminal();
   if (t !== 'Trove') await run('open', ['-a', t]);
 });

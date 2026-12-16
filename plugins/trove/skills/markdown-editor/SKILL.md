@@ -33,8 +33,13 @@ the folder holding this file. Where a command says `--agent claude` and you are 
 **Attach to a running Trove first, always.** Run `node "${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs" info --root <repo>`.
 If it answers (the desktop app or another session already serves this repository), run
 `node "${CLAUDE_PLUGIN_ROOT}/dist/trove.mjs" attach --root <repo> --agent claude` instead of step 1.
-Its line is the one `serve` prints: take the URL, the events log and the `done` command from it,
-then go on from step 2. The page shows you as connected and in your colour. Run
+Its line is the one `serve` prints, after `attached as <token>;`: keep the token, take the URL, the
+events log and the `done` command from it, then go on from step 2. The page shows you as connected
+and in your colour. **One agent handles a Trove at a time.** A notice addressed `for <token>`
+(`batch <id> for <token>:`, `pr …`, `message …`) is only for the agent with that token: skip one
+addressed to another. An `attach <token>:` line in the log means another session attached after
+you: stop your stream, tell the user in one line that this Trove moved to another session, and
+handle nothing more from it unless they ask you to attach again. Run
 `... detach --root <repo>` when you stop for good. If `info` says nothing is serving, start at
 step 1. `serve` refuses a repository that is already served; pass `--force` only when the user
 asked for a separate server. `port 4824 is busy` now usually means a server on another
@@ -78,7 +83,8 @@ attached, `the agent` otherwise.
 
 ## Handle a batch
 
-Each batch is announced by one line: `batch <id>: N comments on M files. Read it with: grep -F <id> '<file>'`.
+Each batch is announced by one line: `batch <id> for <token>: N comments on M files. Read it with: grep -F <id> '<file>'`
+(no `for <token>` when no agent attached).
 Run that command. Without streaming, read `batches.jsonl` (next to the events log) when the user
 says they sent comments, taking the lines after the last batch you handled.
 
