@@ -155,7 +155,7 @@ function DividerRow({ d }: { d: Divider }) {
         <span className="truncate text-[13px] font-medium text-foreground">{d.text}</span><span className="shrink-0 text-xs text-muted-foreground">{ago(d.at)}</span>
       </div>
       <p className="mt-0.5 text-xs text-muted-foreground">Run <code className="font-mono">/login</code> in the terminal, then restart the agent.</p>
-      {pty && <Button variant="outline" size="sm" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
+      {pty && <Button variant="outline" size="xs" className="mt-2" onClick={() => set({ drawer: true })}><SquareTerminal />Open terminal</Button>}
     </Event>
   );
   const Icon = d.login ? LogIn : d.link === 'disconnected' ? Unplug : d.link === 'connected' ? Plug : Bot;
@@ -290,7 +290,7 @@ function AskRow({ items }: { items: ReturnType<typeof turnsOf> }) {
             : ask.text && <p className="line-clamp-4 text-xs text-body [overflow-wrap:anywhere]">{ask.text}</p>}
         </ConfirmationRequest>
         {window.trove && <ConfirmationActions className="mt-1 self-start">
-          <ConfirmationAction variant="outline" size="sm" onClick={() => void openChat()}>
+          <ConfirmationAction variant="outline" size="xs" onClick={() => void openChat()}>
             <SquareTerminal />{ask.kind === 'reply' ? 'Open in chat' : ask.kind === 'terminal' ? 'Open terminal' : 'Answer in chat'}
           </ConfirmationAction>
         </ConfirmationActions>}
