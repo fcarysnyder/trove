@@ -77,6 +77,12 @@ it('shows a sign-out as its own event', () => {
   expect(after.map((x) => x.type === 'divider' && x.text)).toEqual(['Claude was signed out', 'Claude connected to Trove']);
 });
 
+it('names a turn that only compacted the conversation', () => {
+  const [t] = turns(e('step', '', { tool: 'Compact' }), e('end'));
+  expect(t).toMatchObject({ title: 'Compacted the conversation', state: 'done' });
+  expect(turns(e('prompt', 'Shorten a.md'), e('step', 'automatic', { tool: 'Compact' }))[0]!.title).toBe('Shorten a.md');
+});
+
 it('names a pull request notice, addressed to an agent or not', () => {
   const rows = turnsOf([e('event', 'pr 1a2b3c4d: the review is done'), e('prompt', 'hi'), e('event', 'pr 5e6f7a8b for 9c0d1e2f: the review is done')]);
   expect(rows.filter((x) => x.type === 'divider').map((x) => x.type === 'divider' && x.text)).toEqual(['Asked for a pull request', 'Asked for a pull request']);
