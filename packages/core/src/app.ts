@@ -138,12 +138,29 @@ export function createApp(o: AppOptions): App {
   // saved by an earlier run (or an older Trove, which kept no pid) does not show as connected.
   // token: given to each `trove attach`. Notices for the agent name it (`batch <id> for <token>:`), so an agent still
   // streaming after another attached (Trove's terminal and a Claude desktop session, say) leaves them alone.
-  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string };
+  // session: the Claude Code session that attached (its CLAUDE_CODE_SESSION_ID). The plugin's hooks report every
+  // session working in this folder; Activity and the waiting state keep to this one (see `ours`).
+  type Agent = { id: AgentId; label: string; at: string; pid?: number; token?: string; session?: string };
   const to = () => (agent?.token ? ` for ${agent.token}` : '');
   const attached = (id: AgentId, label: string | undefined, pid: number | null): Agent =>
     ({ id, label: label || AGENT_LABELS[id], at: new Date().toISOString(), ...(pid ? { pid } : {}) });
   const serving = o.agent === undefined ? (process.env.CLAUDECODE ? 'claude' : null) : o.agent;
-  let agent: Agent | null = serving ? attached(serving, undefined, agentAbove(process.pid, serving)) : saved.agent ?? null;
+  let agent: Agent | null = serving
+    ? { ...attached(serving, undefined, agentAbove(process.pid, serving)), ...(process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {}) }
+    : saved.agent ?? null;
+  // Sessions found not to be the attached agent's process, so each is looked up once. A session that is turns out to be
+  // the same process after a /clear, and becomes the attached session.
+  const foreign = new Map<string, boolean>();
+  const ours = (session: unknown, req: IncomingMessage | undefined) => {
+    if (!agent?.session || typeof session !== 'string' || !session || session === agent.session) return true;
+    let other = foreign.get(session);
+    if (other === undefined) {
+      other = !(agent.pid && req && agentAbove(peerOf(req.socket.remotePort!), agent.id) === agent.pid);
+      foreign.set(session, other);
+    }
+    if (!other) { agent.session = session; saveState(); }
+    return !other;
+  };
   let attachedHere = !!serving;
   // What the agent waits on the user for, from its hooks or the desktop's terminal (POST /api/signal). Memory only.
   let signal: { waiting: AgentWaiting | null; text?: string; since: string | null } = { waiting: null, since: null };
@@ -657,8 +674,9 @@ export function createApp(o: AppOptions): App {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    'POST /api/signal': (_, { kind, text, reply, end, error, notice }) => {
+    'POST /api/signal': (_, { kind, text, reply, end, error, notice, session }, req) => {
       if (!['permission', 'question', 'idle', 'login', 'working'].includes(kind)) return [400, { error: 'kind is permission, question, idle, login or working' }];
+      if (!ours(session, req)) return [202, agentInfo()]; // another session in this folder: not the attached agent's state
       if ((text !== undefined && typeof text !== 'string') || (reply !== undefined && typeof reply !== 'string') || (error !== undefined && typeof error !== 'string')) return [400, { error: 'text, reply and error are strings' }];
       if (end === true) {
         flying.clear();
@@ -672,7 +690,8 @@ export function createApp(o: AppOptions): App {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use }) => {
+    'POST /api/turn': (_, { event, text, tool, added, removed, failed, error, agent, use, session }, req) => {
+      if (!ours(session, req)) return [202, agentInfo()]; // another session in this folder: not in Activity
       const count = (n: unknown) => n === undefined || (Number.isInteger(n) && (n as number) >= 0);
       if (!['prompt', 'step', 'start', 'cancel'].includes(event) || typeof text !== 'string' || (tool !== undefined && typeof tool !== 'string') || (event === 'start' && !tool)
         || !count(added) || !count(removed) || (failed !== undefined && typeof failed !== 'boolean') || (error !== undefined && typeof error !== 'string') || (agent !== undefined && typeof agent !== 'string') || (use !== undefined && typeof use !== 'string'))
@@ -712,11 +731,14 @@ export function createApp(o: AppOptions): App {
       execFile(OPENER, [url], () => {});
       return [200, { url }];
     },
-    'POST /api/agent': (_, { id, label }, req) => {
+    'POST /api/agent': (_, { id, label, session }, req) => {
       if (id !== null && !Object.hasOwn(AGENT_LABELS, id)) return [400, { error: 'id is claude, codex, other or null' }];
       if (label !== undefined && (typeof label !== 'string' || label.length > 40)) return [400, { error: 'label is a short string' }];
+      if (session !== undefined && (typeof session !== 'string' || session.length > 100)) return [400, { error: 'session is a short string' }];
       if (id === null && agent) note('detach', agent.label);
-      agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id)), token: randomUUID().slice(0, 8) };
+      foreign.clear();
+      agent = id === null ? null
+        : { ...attached(id, label?.trim(), agentAbove(peerOf(req!.socket.remotePort!), id)), token: randomUUID().slice(0, 8), ...(session ? { session } : {}) };
       attachedHere = id !== null;
       signal = { waiting: null, since: null }; // a new session, or none
       flying.clear();

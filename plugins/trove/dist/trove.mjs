@@ -1997,7 +1997,21 @@ function createApp(o) {
   const to = () => agent?.token ? ` for ${agent.token}` : "";
   const attached = (id, label, pid) => ({ id, label: label || AGENT_LABELS[id], at: (/* @__PURE__ */ new Date()).toISOString(), ...pid ? { pid } : {} });
   const serving = o.agent === void 0 ? process.env.CLAUDECODE ? "claude" : null : o.agent;
-  let agent = serving ? attached(serving, void 0, agentAbove(process.pid, serving)) : saved.agent ?? null;
+  let agent = serving ? { ...attached(serving, void 0, agentAbove(process.pid, serving)), ...process.env.CLAUDE_CODE_SESSION_ID ? { session: process.env.CLAUDE_CODE_SESSION_ID } : {} } : saved.agent ?? null;
+  const foreign = /* @__PURE__ */ new Map();
+  const ours = (session, req) => {
+    if (!agent?.session || typeof session !== "string" || !session || session === agent.session) return true;
+    let other = foreign.get(session);
+    if (other === void 0) {
+      other = !(agent.pid && req && agentAbove(peerOf(req.socket.remotePort), agent.id) === agent.pid);
+      foreign.set(session, other);
+    }
+    if (!other) {
+      agent.session = session;
+      saveState();
+    }
+    return !other;
+  };
   let attachedHere = !!serving;
   let signal2 = { waiting: null, since: null };
   const unwait = () => {
@@ -2596,8 +2610,9 @@ function createApp(o) {
     },
     // `trove signal` from the agent's hooks, and the desktop's terminal: what the agent waits on the user for. The last one wins.
     // end: the agent's turn is over (Claude Code's Stop hook), reply its last message.
-    "POST /api/signal": (_2, { kind, text, reply, end, error, notice }) => {
+    "POST /api/signal": (_2, { kind, text, reply, end, error, notice, session }, req) => {
       if (!["permission", "question", "idle", "login", "working"].includes(kind)) return [400, { error: "kind is permission, question, idle, login or working" }];
+      if (!ours(session, req)) return [202, agentInfo()];
       if (text !== void 0 && typeof text !== "string" || reply !== void 0 && typeof reply !== "string" || error !== void 0 && typeof error !== "string") return [400, { error: "text, reply and error are strings" }];
       if (end === true) {
         flying.clear();
@@ -2611,7 +2626,8 @@ function createApp(o) {
       return [200, agentInfo()];
     },
     // Claude Code's hooks: a prompt submitted, a tool call finished. Activity groups them into turns.
-    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use }) => {
+    "POST /api/turn": (_2, { event, text, tool, added, removed, failed, error, agent: agent2, use, session }, req) => {
+      if (!ours(session, req)) return [202, agentInfo()];
       const count = (n) => n === void 0 || Number.isInteger(n) && n >= 0;
       if (!["prompt", "step", "start", "cancel"].includes(event) || typeof text !== "string" || tool !== void 0 && typeof tool !== "string" || event === "start" && !tool || !count(added) || !count(removed) || failed !== void 0 && typeof failed !== "boolean" || error !== void 0 && typeof error !== "string" || agent2 !== void 0 && typeof agent2 !== "string" || use !== void 0 && typeof use !== "string")
         return [400, { error: "event is prompt, step, start or cancel, text a string, a tool on start, added and removed counts, failed a boolean, error, agent and use strings" }];
@@ -2659,11 +2675,13 @@ function createApp(o) {
       });
       return [200, { url }];
     },
-    "POST /api/agent": (_2, { id, label }, req) => {
+    "POST /api/agent": (_2, { id, label, session }, req) => {
       if (id !== null && !Object.hasOwn(AGENT_LABELS, id)) return [400, { error: "id is claude, codex, other or null" }];
       if (label !== void 0 && (typeof label !== "string" || label.length > 40)) return [400, { error: "label is a short string" }];
+      if (session !== void 0 && (typeof session !== "string" || session.length > 100)) return [400, { error: "session is a short string" }];
       if (id === null && agent) note("detach", agent.label);
-      agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id)), token: randomUUID().slice(0, 8) };
+      foreign.clear();
+      agent = id === null ? null : { ...attached(id, label?.trim(), agentAbove(peerOf(req.socket.remotePort), id)), token: randomUUID().slice(0, 8), ...session ? { session } : {} };
       attachedHere = id !== null;
       signal2 = { waiting: null, since: null };
       flying.clear();
@@ -3557,6 +3575,17 @@ async function agentCase(temps) {
   await call(port, "POST", "/api/turn", { event: "step", text: "a.md", tool: "Edit" });
   assert.equal((await source()).agentInfo.waiting, null, "the tool ran, so its prompt was answered");
   assert.equal((await call(port, "POST", "/api/signal", { kind: "idle", error: 7 })).status, 400);
+  assert.equal((await call(port, "POST", "/api/agent", { id: "claude", session: 7 })).status, 400);
+  await call(port, "POST", "/api/agent", { id: "claude", session: "s-attached" });
+  const last = async () => (await call(port, "GET", "/api/activity")).body.entries.at(-1).text;
+  assert.equal((await call(port, "POST", "/api/turn", { event: "prompt", text: "elsewhere", session: "s-other" })).status, 202);
+  assert.equal((await call(port, "POST", "/api/signal", { kind: "idle", session: "s-other" })).status, 202);
+  assert.notEqual(await last(), "elsewhere", "another session stays out of Activity");
+  assert.equal((await source()).agentInfo.waiting, null, "and out of the waiting state");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "here", session: "s-attached" });
+  assert.equal(await last(), "here", "the attached session is in");
+  await call(port, "POST", "/api/turn", { event: "prompt", text: "no session" });
+  assert.equal(await last(), "no session", "a report without a session (an older plugin) still counts");
   await app.close();
   ({ app, port } = await listen({ root, agent: "claude" }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ["Claude", true], "the serving agent is attached");
@@ -3841,31 +3870,32 @@ async function signal(kind, values) {
   if (!["permission", "question", "idle", "working", "prompt", "tool", "step", "step-failed", "failed"].includes(what ?? "")) return;
   const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
+  const post = (path, body) => call(port, "POST", path, { ...body, ...typeof input.session_id === "string" ? { session: input.session_id } : {} });
   if (what === "step") {
     const step = stepOf(input);
-    if (step) await call(port, "POST", "/api/turn", step);
+    if (step) await post("/api/turn", step);
     return;
   }
   if (what === "tool") {
     const step = stepOf(input);
-    if (step) await call(port, "POST", "/api/turn", { event: "start", tool: step.tool, text: step.text, ...step.use ? { use: step.use } : {}, ...step.agent ? { agent: step.agent } : {} });
+    if (step) await post("/api/turn", { event: "start", tool: step.tool, text: step.text, ...step.use ? { use: step.use } : {}, ...step.agent ? { agent: step.agent } : {} });
     return;
   }
   if (what === "step-failed") {
     const step = stepOf(input);
     const error = (typeof input.error === "string" ? input.error.trim().split("\n")[0] : "") || (input.is_interrupt === true ? "interrupted" : "");
-    if (step) await call(port, "POST", "/api/turn", { event: "step", tool: step.tool, text: step.text, failed: true, ...error ? { error } : {}, ...step.agent ? { agent: step.agent } : {}, ...step.use ? { use: step.use } : {} });
+    if (step) await post("/api/turn", { event: "step", tool: step.tool, text: step.text, failed: true, ...error ? { error } : {}, ...step.agent ? { agent: step.agent } : {}, ...step.use ? { use: step.use } : {} });
     return;
   }
   if (what === "prompt") {
-    if (typeof input.prompt === "string" && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, "POST", "/api/turn", { event: "prompt", text: input.prompt });
-    await call(port, "POST", "/api/signal", { kind: "working" });
+    if (typeof input.prompt === "string" && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await post("/api/turn", { event: "prompt", text: input.prompt });
+    await post("/api/signal", { kind: "working" });
     return;
   }
   if (what === "failed") {
     const reply2 = lastReply(input);
     const error = [input.error, input.error_details].filter((x2) => typeof x2 === "string" && x2.trim()).join(": ") || "error";
-    await call(port, "POST", "/api/signal", { kind: "idle", end: true, error, ...reply2 ? { reply: reply2 } : {} });
+    await post("/api/signal", { kind: "idle", end: true, error, ...reply2 ? { reply: reply2 } : {} });
     return;
   }
   const asked = Array.isArray(input.tool_input?.questions) ? input.tool_input.questions.map((q2) => q2?.question).filter((q2) => typeof q2 === "string" && q2.trim()).join("\n") : "";
@@ -3874,7 +3904,7 @@ async function signal(kind, values) {
 ${detail}` : input.tool_name : typeof input.message === "string" ? input.message : void 0);
   const end = kind === "idle";
   const reply = end ? lastReply(input) : void 0;
-  await call(port, "POST", "/api/signal", { kind: what, ...text ? { text } : {}, ...end ? { end } : {}, ...reply ? { reply } : {}, ...kind === "notification" ? { notice: true } : {} });
+  await post("/api/signal", { kind: what, ...text ? { text } : {}, ...end ? { end } : {}, ...reply ? { reply } : {}, ...kind === "notification" ? { notice: true } : {} });
 }
 async function main() {
   const [command, ...args] = process.argv.slice(2);
@@ -3944,7 +3974,8 @@ async function main() {
     try {
       let token = "";
       if (command !== "info") {
-        const r = await call(port, "POST", "/api/agent", { id: command === "attach" ? values.agent : null });
+        const session = command === "attach" ? process.env.CLAUDE_CODE_SESSION_ID : void 0;
+        const r = await call(port, "POST", "/api/agent", { id: command === "attach" ? values.agent : null, ...session ? { session } : {} });
         if (r.status !== 200) throw new Error(`port ${port} is not a Trove server`);
         token = r.body?.token ?? "";
       }

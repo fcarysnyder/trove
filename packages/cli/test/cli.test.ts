@@ -67,6 +67,16 @@ test('the bundle builds, serves a repository and prints the done command', async
     expect((await waiting()).waiting).toBe('idle');
     hook('permission', { tool_name: 'Bash' }, false); // another Claude session in the same project is not Trove's agent
     expect((await waiting()).waiting).toBe('idle');
+    // attach records Claude's session from its environment; the hooks pass theirs, and only the attached one counts.
+    // Not when the tests themselves run inside Claude Code: attach and hook then share its process, which the server
+    // rightly reads as one session after a /clear.
+    if (!process.env.CLAUDECODE) {
+      spawnSync(process.execPath, [bundle, 'attach', '--agent', 'claude', '--port', String(port)], { encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_SESSION_ID: 's-mine' } });
+      hook('permission', { tool_name: 'Bash', session_id: 's-other' });
+      expect((await waiting()).waiting).toBe(null);
+      hook('permission', { tool_name: 'Bash', session_id: 's-mine' });
+      expect((await waiting()).waiting).toBe('permission');
+    }
     const again = spawnSync(process.execPath, [bundle, 'serve', '--root', root, '--port', '0'], { encoding: 'utf8' });
     expect(again.stdout.trim()).toBe(`Trove is already serving this repository at http://127.0.0.1:${port} (trove serve).\n`
       + `Attach with: trove attach --port ${port} --agent claude. Pass --force to start another.`);

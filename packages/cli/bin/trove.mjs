@@ -119,24 +119,27 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   if (!['permission', 'question', 'idle', 'working', 'prompt', 'tool', 'step', 'step-failed', 'failed'].includes(what ?? '')) return;
   const port = Number(values.port) || Number(process.env.TROVE_PORT);
   if (!port) return;
-  if (what === 'step') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', step); return; }
-  if (what === 'tool') { const step = stepOf(input); if (step) await call(port, 'POST', '/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
+  // session: which Claude session this is, so the server keeps to the one attached and drops other sessions in the folder.
+  const post = (/** @type {string} */ path, /** @type {object} */ body) =>
+    call(port, 'POST', path, { ...body, ...(typeof input.session_id === 'string' ? { session: input.session_id } : {}) });
+  if (what === 'step') { const step = stepOf(input); if (step) await post('/api/turn', step); return; }
+  if (what === 'tool') { const step = stepOf(input); if (step) await post('/api/turn', { event: 'start', tool: step.tool, text: step.text, ...(step.use ? { use: step.use } : {}), ...(step.agent ? { agent: step.agent } : {}) }); return; }
   if (what === 'step-failed') {
     const step = stepOf(input);
     const error = (typeof input.error === 'string' ? input.error.trim().split('\n')[0] : '') || (input.is_interrupt === true ? 'interrupted' : '');
-    if (step) await call(port, 'POST', '/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
+    if (step) await post('/api/turn', { event: 'step', tool: step.tool, text: step.text, failed: true, ...(error ? { error } : {}), ...(step.agent ? { agent: step.agent } : {}), ...(step.use ? { use: step.use } : {}) });
     return;
   }
   if (what === 'prompt') {
-    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await call(port, 'POST', '/api/turn', { event: 'prompt', text: input.prompt });
-    await call(port, 'POST', '/api/signal', { kind: 'working' });
+    if (typeof input.prompt === 'string' && input.prompt.trim() && !HOUSEKEEPING.test(input.prompt.trim())) await post('/api/turn', { event: 'prompt', text: input.prompt });
+    await post('/api/signal', { kind: 'working' });
     return;
   }
   if (what === 'failed') {
     const reply = lastReply(input);
     // error is the category (rate_limit); error_details says what happened (429 Too Many Requests).
     const error = [input.error, input.error_details].filter((x) => typeof x === 'string' && x.trim()).join(': ') || 'error';
-    await call(port, 'POST', '/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
+    await post('/api/signal', { kind: 'idle', end: true, error, ...(reply ? { reply } : {}) });
     return;
   }
   // AskUserQuestion: every question it asks, one per line.
@@ -147,7 +150,7 @@ async function signal(/** @type {string | undefined} */ kind, /** @type {{root: 
   const end = kind === 'idle'; // the Stop hook: the turn is over, with its answer
   const reply = end ? lastReply(input) : undefined;
   // notice: a Notification, whose generic message must not replace the prompt's own text.
-  await call(port, 'POST', '/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}), ...(kind === 'notification' ? { notice: true } : {}) });
+  await post('/api/signal', { kind: what, ...(text ? { text } : {}), ...(end ? { end } : {}), ...(reply ? { reply } : {}), ...(kind === 'notification' ? { notice: true } : {}) });
 }
 
 async function main() {
@@ -210,7 +213,8 @@ async function main() {
     try {
       let token = '';
       if (command !== 'info') {
-        const r = await call(port, 'POST', '/api/agent', { id: command === 'attach' ? values.agent : null });
+        const session = command === 'attach' ? process.env.CLAUDE_CODE_SESSION_ID : undefined; // Claude Code sets it for its tools
+        const r = await call(port, 'POST', '/api/agent', { id: command === 'attach' ? values.agent : null, ...(session ? { session } : {}) });
         if (r.status !== 200) throw new Error(`port ${port} is not a Trove server`);
         token = r.body?.token ?? '';
       }

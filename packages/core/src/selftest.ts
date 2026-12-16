@@ -706,6 +706,18 @@ async function agentCase(temps: string[]) {
   await call(port, 'POST', '/api/turn', { event: 'step', text: 'a.md', tool: 'Edit' });
   assert.equal((await source()).agentInfo.waiting, null, 'the tool ran, so its prompt was answered');
   assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', error: 7 })).status, 400);
+  // The hooks report every Claude session in the folder; once one attaches with its session, the others are left out.
+  assert.equal((await call(port, 'POST', '/api/agent', { id: 'claude', session: 7 })).status, 400);
+  await call(port, 'POST', '/api/agent', { id: 'claude', session: 's-attached' });
+  const last = async () => (await call(port, 'GET', '/api/activity')).body.entries.at(-1).text;
+  assert.equal((await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'elsewhere', session: 's-other' })).status, 202);
+  assert.equal((await call(port, 'POST', '/api/signal', { kind: 'idle', session: 's-other' })).status, 202);
+  assert.notEqual(await last(), 'elsewhere', 'another session stays out of Activity');
+  assert.equal((await source()).agentInfo.waiting, null, 'and out of the waiting state');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'here', session: 's-attached' });
+  assert.equal(await last(), 'here', 'the attached session is in');
+  await call(port, 'POST', '/api/turn', { event: 'prompt', text: 'no session' });
+  assert.equal(await last(), 'no session', 'a report without a session (an older plugin) still counts');
   await app.close();
   ({ app, port } = await listen({ root, agent: 'claude' }));
   assert.deepEqual([(await source()).agentInfo.label, (await source()).agentInfo.connected], ['Claude', true], 'the serving agent is attached');
