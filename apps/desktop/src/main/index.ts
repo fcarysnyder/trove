@@ -478,8 +478,8 @@ const cloneDir = () => (isDir(join(homedir(), 'code')) ? join(homedir(), 'code')
 
 // The app's own settings (userData/settings.json), for what is not per repository.
 const appSettingsFile = () => join(app.getPath('userData'), 'settings.json');
-const readAppSettings = (): { worktreeDir?: unknown; terminal?: unknown; agentMode?: unknown; theme?: unknown } => { try { return JSON.parse(readFileSync(appSettingsFile(), 'utf8')) ?? {}; } catch { return {}; } };
-function writeAppSettings(patch: { worktreeDir?: string; terminal?: TerminalApp; agentMode?: AgentMode; theme?: HomeTheme }): void {
+const readAppSettings = (): { worktreeDir?: unknown; terminal?: unknown; agentMode?: unknown; theme?: unknown; connectIntroSeen?: unknown } => { try { return JSON.parse(readFileSync(appSettingsFile(), 'utf8')) ?? {}; } catch { return {}; } };
+function writeAppSettings(patch: { worktreeDir?: string; terminal?: TerminalApp; agentMode?: AgentMode; theme?: HomeTheme; connectIntroSeen?: true }): void {
   mkdirSync(app.getPath('userData'), { recursive: true });
   writeFileSync(appSettingsFile(), JSON.stringify({ ...readAppSettings(), ...patch }, null, 2));
 }
@@ -747,6 +747,13 @@ ipcMain.on('trove:setTheme', (_e, t: unknown) => { if ((t === 'system' || t === 
 ipcMain.handle('trove:setMode', (_e, m: unknown) => {
   if (!AGENT_MODES.includes(m as AgentMode)) throw new Error(`${String(m)} is not a permission mode`);
   writeAppSettings({ agentMode: m as AgentMode });
+});
+// "Connect your agents" is first-run only: the first window without an agent on a new install shows it, no other.
+// An install that has opened more than one source before this setting existed counts as seen.
+ipcMain.handle('trove:connectIntro', () => {
+  if (readAppSettings().connectIntroSeen === true || readRecents().length > 1) return false;
+  writeAppSettings({ connectIntroSeen: true });
+  return true;
 });
 ipcMain.handle('trove:recents', () => readRecents());
 ipcMain.handle('trove:pin', (_e, path: unknown, pinned: unknown) => {

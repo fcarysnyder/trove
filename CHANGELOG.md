@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+### Changed
+
+- "Connect your agents" shows once, in the first window without an agent after a new install, instead of in every such window. The top bar's Connect button still opens the setup.
+
 ## [0.13.0] - 2026-12-17
 
 Say "open in Trove" and Claude opens the docs it just wrote in the desktop app, without pulling Trove in front of your work.
