@@ -147,10 +147,13 @@ async function openNow(req: OpenRequest, t: Target): Promise<void> {
   // Exact roots only: a worktree is its own toplevel, so it gets its own window beside the main checkout's.
   // A repository and the same folder opened as a folder are two sources with a window each.
   const open = t.file ? fileWindow(t.file) : [...sources].find((s) => s.kind === t.kind && (s.path === t.dir || s.root === t.dir));
+  // Trove is in the background (`open -g` from an agent): the window waits behind until the user comes to Trove.
+  const quiet = !active;
   if (open) {
     if (req.agent !== undefined) writeRecents(readRecents().map((r) => (r.path === open.root ? { ...r, agent: req.agent } : r)));
     if (req.agent) await launchAgent(req.agent, open);
     if (t.file) await showFile(open, t.file);
+    if (quiet) return hold(open.win);
     open.win.show();
     open.win.focus();
     return;
@@ -193,6 +196,7 @@ async function openNow(req: OpenRequest, t: Target): Promise<void> {
     height: 900,
     title: info.worktree.main ? `${info.repo.name} · Trove` : `${info.worktree.name} · ${info.repo.name} · Trove`,
     ...frame,
+    show: !quiet,
     // The bridge here too: the editor's repository and branch menus open other worktrees and recents with it.
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
@@ -212,6 +216,7 @@ async function openNow(req: OpenRequest, t: Target): Promise<void> {
   if (agent) await launchAgent(agent, source).catch((e: unknown) => { failed = e; });
   const query = new URLSearchParams({ ...(agent ? { waiting: agent } : {}), ...(t.file ? { file: relPath(info.root, t.file) } : {}) }).toString();
   await win.loadURL(query ? `${url}/?${query}` : url);
+  if (quiet) hold(win);
   if (failed) throw failed;
   if (onlyStart) startWin?.close();
 }
@@ -796,7 +801,10 @@ ipcMain.handle('trove:pty:state', (e) => {
 ipcMain.handle('trove:drop', (_e, path: unknown) => openPath(str(path)));
 // While a window's agent waits on the user: "● " leads its title, and the Dock's badge counts such windows.
 const needy = new Set<BrowserWindow>();
-const badge = () => app.dock?.setBadge(needy.size ? String(needy.size) : '');
+const badge = () => {
+  const n = new Set([...needy, ...held]).size;
+  app.dock?.setBadge(n ? String(n) : '');
+};
 ipcMain.on('trove:attention', (e, on: unknown) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (!win || (on === true) === needy.has(win)) return;
@@ -824,6 +832,26 @@ ipcMain.handle('trove:showTerminal', async (e) => {
 // Same userData (recents.json) in dev and in the packaged app.
 app.setPath('userData', join(app.getPath('appData'), 'Trove'));
 nativeTheme.themeSource = 'system';
+
+// Files that arrive while Trove is in the background open without taking focus: each window stays behind
+// (or hidden, when new) and the Dock's badge counts it, until the user comes to Trove and the last one is in front.
+let active = process.platform !== 'darwin'; // macOS says when Trove comes forward
+const held = new Set<BrowserWindow>();
+function hold(win: BrowserWindow): void {
+  if (!held.has(win)) win.once('closed', () => { held.delete(win); badge(); });
+  held.delete(win);
+  held.add(win); // last in, in front
+  badge();
+}
+app.on('did-resign-active', () => { active = false; });
+app.on('did-become-active', () => {
+  active = true;
+  const wins = [...held].filter((w) => !w.isDestroyed());
+  held.clear();
+  badge();
+  for (const w of wins) w.show();
+  wins.at(-1)?.focus();
+});
 
 // Finder's Open With (electron-builder.yml's fileAssociations), a file dropped on the Dock icon, `open -a Trove <file>`.
 // The file that launches the app arrives before ready: it waits until then and opens instead of the start page.

@@ -9,6 +9,14 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-16
+
+A doc an agent opens in Trove no longer pulls Trove in front of what you're doing.
+
+### Fixed
+
+- A file opened in the background (`open -g -a Trove`, how agents hand over a finished doc) no longer brings Trove to the front. It waits behind your other apps with a count on the Dock icon until you switch to Trove.
+
 ## [0.12.0] - 2026-12-16
 
 Starting Claude from Trove now picks up the conversation you had in that folder instead of opening a new one each time, and only one agent works on a Trove at once. Activity follows that agent wherever it runs, and now also shows when Claude is waiting in Trove's terminal before it has connected, such as asking whether you trust a new folder. A new Agent category in Settings holds where agents start and their permission mode.
