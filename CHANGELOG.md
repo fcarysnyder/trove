@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-16
+
+A doc an agent opens in Trove no longer pulls Trove in front of what you're doing.
+
 ### Fixed
 
 - A file opened in the background (`open -g -a Trove`, how agents hand over a finished doc) no longer brings Trove to the front. It waits behind your other apps with a count on the Dock icon until you switch to Trove.
