@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-17
+
+"Connect your agents" now shows once per install instead of in every window without an agent.
+
 ### Changed
 
 - "Connect your agents" shows once, in the first window without an agent after a new install, instead of in every such window. The top bar's Connect button still opens the setup.
