@@ -2,7 +2,8 @@
 
 The Claude Code plugin. `skills/markdown-editor/SKILL.md` is the agent's side and `dist/` is what it
 runs; `skills/html-prototype/SKILL.md` is how the agent edits an HTML page in its own style;
-`skills/bring-file/SKILL.md` copies a file from a ref into the working tree, uncommitted.
+`skills/bring-file/SKILL.md` copies a file from a ref into the working tree, uncommitted;
+`skills/open-in-trove/SKILL.md` opens files in the desktop app without taking focus.
 `hooks/hooks.json` runs `trove signal` on Claude Code's `PermissionRequest`, `Notification` and
 `Stop`, so the page knows when the agent needs the user; it prints nothing and does nothing when no
 Trove serves the project.

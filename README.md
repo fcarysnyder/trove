@@ -66,6 +66,18 @@ to get out of sync with the repository, and nothing to clean up when you stop.
 Then ask Claude to review your docs. The `markdown-editor` skill starts the server, gives you the
 URL, applies the comments you send and releases each file when it is done.
 
+#### Open docs in Trove
+
+Say "open in Trove" and the `open-in-trove` skill opens the files Claude just wrote in the desktop
+app, behind whatever you are working in, with a count on Trove's Dock icon. Several files from one
+folder open in one window; files spread across repositories get a question first.
+
+To have Claude offer it every time it writes a doc for you, add this line to your `~/.claude/CLAUDE.md`:
+
+```markdown
+After writing or changing a doc I should read, end the turn with "Open in Trove?" as the closing question; on yes, use the open-in-trove skill.
+```
+
 ### Codex plugin
 
 ```sh
@@ -207,7 +219,7 @@ Trove is a pnpm workspace. Node 22 and pnpm 10.
 | `packages/ui` | The page: Vite, React, Tailwind and shadcn/ui. |
 | `packages/cli` | The `trove` command, bundled to one file with esbuild. |
 | `apps/desktop` | The Electron app. Runs core in the main process, one server per window. |
-| `plugins/trove` | The Claude Code plugin: the `markdown-editor`, `html-prototype` and `bring-file` skills, hooks that tell the page when the agent needs you, and a committed build of the CLI and page. |
+| `plugins/trove` | The Claude Code plugin: the `markdown-editor`, `html-prototype`, `open-in-trove` and `bring-file` skills, hooks that tell the page when the agent needs you, and a committed build of the CLI and page. |
 
 ```sh
 pnpm install
