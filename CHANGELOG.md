@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-17
+
+Say "open in Trove" and Claude opens the docs it just wrote in the desktop app, without pulling Trove in front of your work.
+
 ### Added
 
 - An `open-in-trove` skill: say "open in Trove" and Claude opens the docs it wrote in the desktop app, in the background. Several files from one folder share a window; files across repositories get a question first. The README has a line for your `CLAUDE.md` to have Claude offer it after every doc.
