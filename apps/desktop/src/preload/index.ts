@@ -32,6 +32,7 @@ const trove: TroveBridge = {
   onTerminal: (cb: (t: TerminalApp) => void) => on('trove:terminal', cb),
   mode: () => invoke('trove:mode'),
   setMode: (m: AgentMode) => invoke('trove:setMode', m),
+  connectIntro: () => invoke('trove:connectIntro'),
   theme: () => invoke('trove:theme'),
   setTheme: (t: string) => ipcRenderer.send('trove:setTheme', t),
   home: () => invoke('trove:home'),

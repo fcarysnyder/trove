@@ -402,6 +402,8 @@ export interface TroveBridge {
   /** The permission mode agents start with (app setting, default bypass), and setting it for the next start. */
   mode(): Promise<AgentMode>;
   setMode(m: AgentMode): Promise<void>;
+  /** Whether this window shows "Connect your agents": true for the first window that asks on a new install, false after. */
+  connectIntro(): Promise<boolean>;
   /** Home's theme: the one last used in an editor window (each source keeps its own), which reports it with `setTheme`. */
   theme(): Promise<Theme>;
   setTheme(t: Theme): void;
