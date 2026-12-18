@@ -1,7 +1,7 @@
 """Export every Trove icon asset into design/icon/. Run: python3 design/icon/src/export.py
 
-Needs: pip install resvg-py pillow icnsutil"""
-import os, io, shutil, re, urllib.parse
+Needs: macOS (for iconutil), pip install resvg-py pillow"""
+import os, io, shutil, re, subprocess, urllib.parse
 from PIL import Image
 import resvg_py
 import sys
@@ -14,7 +14,7 @@ for p in D.values():
     shutil.rmtree(p, ignore_errors=True); os.makedirs(p)
 
 THEMES = {"dark": DARK, "light": LIGHT}
-FULL = dict(u=142, cy=542)                                              # T fills ~73% of the tile, like its Dock neighbors; cy centers it
+FULL = dict(u=148, cy=545)                                              # T fills ~76% of the tile's height; cy centers it
 SMALL = dict(vox_set=[], u=150, gap=0.16, center=(1.5, 1.5, 1.9))     # T-only for tiny sizes
 
 # ---- masters ----
@@ -36,11 +36,8 @@ for t in THEMES:
         im = src if px == 1024 else src.resize((px, px), Image.LANCZOS)
         im.save(os.path.join(iconset, f"icon_{label}.png"))
         by_px[px] = im
-    import icnsutil
-    img = icnsutil.IcnsFile()
-    for _, label in SIZES:
-        img.add_media(file=os.path.join(iconset, f"icon_{label}.png"))
-    img.write(os.path.join(D["macos"], f"icon-{t}.icns"), toc=True)
+    # Apple's iconutil, not icnsutil: macOS reads an app's 16 and 32px slots as raw pixels, so a PNG there draws as static
+    subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(D["macos"], f"icon-{t}.icns")], check=True)
     by_px[1024].save(os.path.join(D["macos"], f"icon-{t}.png"))
     shutil.rmtree(iconset)
 

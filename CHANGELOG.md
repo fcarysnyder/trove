@@ -15,6 +15,7 @@ summary paragraph and sections are what readers see there.
 
 ### Fixed
 
+- Trove's icon no longer shows as colored static at small sizes, such as Finder lists, on non-Retina displays.
 - In a folder, when the agent changes a file you have unsaved edits in, its changes now appear right away with yours kept, and Save writes both. Only when you both changed the same passage does Trove ask, and only about that passage.
 
 ## [0.13.1] - 2026-12-17
