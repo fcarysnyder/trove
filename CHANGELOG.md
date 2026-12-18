@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+### Changed
+
+- The app icon's T is bigger, so Trove fills its tile like the other icons in the Dock and app switcher.
+
 ### Fixed
 
 - In a folder, when the agent changes a file you have unsaved edits in, its changes now appear right away with yours kept, and Save writes both. Only when you both changed the same passage does Trove ask, and only about that passage.

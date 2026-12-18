@@ -14,7 +14,7 @@ for p in D.values():
     shutil.rmtree(p, ignore_errors=True); os.makedirs(p)
 
 THEMES = {"dark": DARK, "light": LIGHT}
-FULL = dict(cy=536)                                                     # optical nudge
+FULL = dict(u=142, cy=542)                                              # T fills ~73% of the tile, like its Dock neighbors; cy centers it
 SMALL = dict(vox_set=[], u=150, gap=0.16, center=(1.5, 1.5, 1.9))     # T-only for tiny sizes
 
 # ---- masters ----
