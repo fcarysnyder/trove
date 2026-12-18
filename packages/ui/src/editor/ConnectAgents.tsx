@@ -1,5 +1,5 @@
-// "Connect your agents": a card on the document canvas while no agent is connected. Continue opens the setup
-// (ConnectDialog); Maybe later puts it away for this window.
+// "Connect your agents": a card on the document canvas of the first window without an agent on a new install.
+// Continue opens the setup (ConnectDialog); Maybe later puts it away. The top bar's Connect button opens the setup any time.
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -43,11 +43,22 @@ function useRunning() {
   return running;
 }
 
+/** Asked once, and only while the card would show: the app answers yes to one window per install. */
+function useFirstRun(ask: boolean) {
+  const [first, setFirst] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!ask || first !== null || !window.trove) return;
+    void window.trove.connectIntro().then(setFirst, () => setFirst(false));
+  }, [ask, first]);
+  return first === true;
+}
+
 export function ConnectAgents() {
   const connected = useStore((s) => !s.source || !!s.source.agentInfo?.connected);
   const later = useStore((s) => s.later);
   const running = useRunning();
-  if (!window.trove || connected || running || later) return null;
+  const first = useFirstRun(!!window.trove && !connected && !running && !later);
+  if (!window.trove || connected || running || later || !first) return null;
   const close = (setup = false) => set({ later: true, setup });
   return (
     <section aria-labelledby="connect-agents" onKeyDown={(e) => { if (e.key === 'Escape') close(); }}
