@@ -1,7 +1,7 @@
 """Export every Trove icon asset into design/icon/. Run: python3 design/icon/src/export.py
 
-Needs: pip install resvg-py pillow icnsutil"""
-import os, io, shutil, re, urllib.parse
+Needs: macOS (for iconutil), pip install resvg-py pillow"""
+import os, io, shutil, re, subprocess, urllib.parse
 from PIL import Image
 import resvg_py
 import sys
@@ -14,7 +14,7 @@ for p in D.values():
     shutil.rmtree(p, ignore_errors=True); os.makedirs(p)
 
 THEMES = {"dark": DARK, "light": LIGHT}
-FULL = dict(cy=536)                                                     # optical nudge
+FULL = dict(u=148, cy=545)                                              # T fills ~76% of the tile's height; cy centers it
 SMALL = dict(vox_set=[], u=150, gap=0.16, center=(1.5, 1.5, 1.9))     # T-only for tiny sizes
 
 # ---- masters ----
@@ -23,8 +23,9 @@ for t, st in THEMES.items():
     build(f"trove-icon-{t}-small", st, out_dir=D["masters"], **SMALL)
 
 # ---- macOS iconset + icns (per theme) ----
-# pixel size -> which art. 16/32/64px are only ever shown at 16pt or 32pt, so they get the T-only art.
-SIZES = [(16, "16x16"), (32, "16x16@2x"), (32, "32x32"), (64, "32x32@2x"), (128, "128x128"),
+# pixel size -> which art. 32/64px here are the Retina 16pt and 32pt slots, so they get the T-only art.
+# No 1x 16x16 or 32x32: macOS draws a PNG there as static and frames anything else in grey. Without them it scales down the next size.
+SIZES = [(32, "16x16@2x"), (64, "32x32@2x"), (128, "128x128"),
          (256, "128x128@2x"), (256, "256x256"), (512, "256x256@2x"), (512, "512x512"), (1024, "512x512@2x")]
 for t in THEMES:
     full = Image.open(os.path.join(D["masters"], f"trove-icon-{t}.png")).convert("RGBA")
@@ -36,11 +37,7 @@ for t in THEMES:
         im = src if px == 1024 else src.resize((px, px), Image.LANCZOS)
         im.save(os.path.join(iconset, f"icon_{label}.png"))
         by_px[px] = im
-    import icnsutil
-    img = icnsutil.IcnsFile()
-    for _, label in SIZES:
-        img.add_media(file=os.path.join(iconset, f"icon_{label}.png"))
-    img.write(os.path.join(D["macos"], f"icon-{t}.icns"), toc=True)
+    subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(D["macos"], f"icon-{t}.icns")], check=True)
     by_px[1024].save(os.path.join(D["macos"], f"icon-{t}.png"))
     shutil.rmtree(iconset)
 
