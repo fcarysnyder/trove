@@ -23,8 +23,9 @@ for t, st in THEMES.items():
     build(f"trove-icon-{t}-small", st, out_dir=D["masters"], **SMALL)
 
 # ---- macOS iconset + icns (per theme) ----
-# pixel size -> which art. 16/32/64px are only ever shown at 16pt or 32pt, so they get the T-only art.
-SIZES = [(16, "16x16"), (32, "16x16@2x"), (32, "32x32"), (64, "32x32@2x"), (128, "128x128"),
+# pixel size -> which art. 32/64px here are the Retina 16pt and 32pt slots, so they get the T-only art.
+# No 1x 16x16 or 32x32: macOS draws a PNG there as static and frames anything else in grey. Without them it scales down the next size.
+SIZES = [(32, "16x16@2x"), (64, "32x32@2x"), (128, "128x128"),
          (256, "128x128@2x"), (256, "256x256"), (512, "256x256@2x"), (512, "512x512"), (1024, "512x512@2x")]
 for t in THEMES:
     full = Image.open(os.path.join(D["masters"], f"trove-icon-{t}.png")).convert("RGBA")
@@ -36,7 +37,6 @@ for t in THEMES:
         im = src if px == 1024 else src.resize((px, px), Image.LANCZOS)
         im.save(os.path.join(iconset, f"icon_{label}.png"))
         by_px[px] = im
-    # Apple's iconutil, not icnsutil: macOS reads an app's 16 and 32px slots as raw pixels, so a PNG there draws as static
     subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(D["macos"], f"icon-{t}.icns")], check=True)
     by_px[1024].save(os.path.join(D["macos"], f"icon-{t}.png"))
     shutil.rmtree(iconset)

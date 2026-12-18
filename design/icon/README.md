@@ -20,7 +20,9 @@ python3 design/icon/src/export.py
 
 ## Small sizes
 
-The `.icns` uses the T-only art for every slot shown at 16pt or 32pt (16, 32 and 64px files) and the full cube from 128px up. At 16 and 32px the glass blocks turn to noise, so they are dropped there.
+The `.icns` uses the T-only art for the Retina 16pt and 32pt slots (32 and 64px files) and the full cube from 128px up. At those sizes the glass blocks turn to noise, so they are dropped there.
+
+The non-Retina 16px and 32px slots are left out on purpose. macOS draws a PNG there as colored static and puts anything else in a grey frame; without them it scales down the next size.
 
 ## Dark and light
 
