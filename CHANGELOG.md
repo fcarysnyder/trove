@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-18
+
+Unsaved edits and an agent's changes to the same file now merge instead of making you pick one, and Trove's icon is bigger.
+
 ### Changed
 
 - The app icon's T is bigger, so Trove fills its tile like the other icons in the Dock and app switcher.
