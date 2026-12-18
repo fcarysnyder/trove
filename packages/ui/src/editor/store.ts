@@ -25,7 +25,7 @@ export interface Editing {
 }
 
 
-/** The open file shown read-only with Show new marks: a version (`n`) against the text open now, or the agent's text against yours (Compare, n null). */
+/** The open file shown read-only with Show new marks: a version (`n`) against the text open now, or the agent's side of a conflict against yours (Compare, n null). */
 export interface View { path: string; n: number | null; text: string; base: string; by?: VersionBy; at?: string }
 
 export interface Pick {
@@ -80,7 +80,7 @@ export interface State {
   terminals: { installed: TerminalApp[]; current: TerminalApp } | null; // where agents start (desktop); null until read
   unsaved: Record<string, UnsavedEdit>; // a folder's unsaved edits by path, kept by the server (unsaved.json)
   view: View | null;
-  conflict: { text: string; hash: string; at: string | null } | null; // Save found the file changed on disk: the agent's text, its hash, when
+  conflict: { mine: string; theirs: string; passages: number; was: string } | null; // the open file's unsaved edits and the disk both changed passages differently: the merge with my side of each, with theirs, how many, and the disk's text
   // Marking an HTML file (doc/annotate.ts)
   tool: Tool;
   pageTools: PageTool[]; // the HTML page's own controls marked data-trove-toolbar, shown on the annotate toolbar

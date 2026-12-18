@@ -6,7 +6,6 @@ import { recentName, type Version, type VersionBy } from '@trove/core/types';
 import { Fragment, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -18,7 +17,7 @@ import { stateInfo, status } from '@/lib/status';
 import { mod, nameOf, plural, tilde } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { AnnotateBar, AnnotateLayer, commitMark } from './Annotate';
-import { accept, closeView, compare, discard, discardRejected, entry, focusComment, loadRecents, nextPending, openRecent, openWorktree, pickVersion, post, reject, restore, restoreVersion, revertAll, saveFile, setShowNew, skip, togglePanel, unsavedBlocks, versionsOf } from './actions';
+import { accept, closeView, compare, conflictText, discard, discardRejected, entry, focusComment, loadRecents, nextPending, openRecent, openWorktree, pickVersion, post, reject, resolve, restore, restoreVersion, revertAll, saveFile, setShowNew, skip, togglePanel, unsavedBlocks, versionsOf } from './actions';
 import { Count, IconButton, nothingText, PathLabel } from './bits';
 import { Icon, StateIcons } from './StateIcon';
 import { DEVICES, get, set, useFolder, useNames, useStore, type Device, type Size } from './store';
@@ -109,7 +108,6 @@ export function DocColumn() {
         <ConnectAgents />
       </div>
       <DocFooter />
-      <ConflictDialog />
     </section>
   );
 }
@@ -283,6 +281,7 @@ function DocView() {
   const [card, setCard] = useState<Card | null>(null);
   const view = useStore((s) => s.view);
   const buf = useStore((s) => s.unsaved[current.path]);
+  const onDisk = useStore((s) => s.conflict?.was);
   // An HTML file's Source view goes down the plain text path: one text block, measured in the page, not the frame.
   // Deferred, so the tab answers at once and a big file's text renders behind the spinner.
   const wanted = useStore(showsSource);
@@ -297,7 +296,7 @@ function DocView() {
   const bodyAt = (i: number) => (source ? blockEl(i)?.querySelector<HTMLElement>(':scope > .block-body') ?? null : bodyOf(i));
   // A version or Compare always shows its marks; a folder otherwise has only the text before the agent's last update.
   const layered = (showNew || !!view) && !editing && current.kind === 'markdown' && (!folder || !!current.since || !!current.base);
-  const edited = folder && buf && !view ? new Set(unsavedBlocks(current.text, buf.was, current.kind)) : null;
+  const edited = folder && buf && !view ? new Set(unsavedBlocks(current.text, onDisk ?? buf.was, current.kind)) : null; // in a conflict the merge is shown, so against the disk's text
 
   // Show new: tints, badges and bars, measured on the rendered blocks.
   useLayoutEffect(() => {
@@ -506,6 +505,7 @@ function DocFooter() {
   const editing = useStore((s) => s.editing);
   const view = useStore((s) => s.view);
   const buf = useStore((s) => (s.current ? s.unsaved[s.current.path] : undefined));
+  const conflict = useStore((s) => s.conflict);
   const n = useNames();
   const folder = useFolder();
   useStore((s) => s.files);
@@ -532,22 +532,29 @@ function DocFooter() {
   // A folder is edited in place, with no review: a version or Compare, the file's unsaved edits, else only Unlock or
   // Revert all edits, and no footer without any.
   if (folder) {
+    const keep = (
+      <>
+        <Button variant="outline" onClick={act(() => resolve('theirs'))}>Keep {n.agent}'s</Button>
+        <Button onClick={act(() => resolve('mine'))}>Keep mine</Button>
+      </>
+    );
     if (view) {
       const what = view.n == null ? `${n.Agent}'s changes` : `v${view.n} · ${who(view.by!, n.Agent)} · ${when(view.at!)}`;
       return (
         <div className={row}>
           <span className={label}>{what}</span>
-          {view.n == null ? (
-            <>
-              <Button variant="outline" onClick={act(discard)}>Keep {n.agent}'s</Button>
-              <Button onClick={act(() => saveFile(get().conflict?.hash))}>Save mine</Button>
-            </>
-          ) : (
-            <>
-              <Button variant="ghost" onClick={act(closeView)}>Back<Kbd>Esc</Kbd></Button>
-              <Button onClick={act(restoreVersion)}>Restore v{view.n}</Button>
-            </>
-          )}
+          <Button variant="ghost" onClick={act(closeView)}>Back<Kbd>Esc</Kbd></Button>
+          {view.n == null ? keep : <Button onClick={act(restoreVersion)}>Restore v{view.n}</Button>}
+        </div>
+      );
+    }
+    // Both changed the same passages: the choice sits where Save would, never in the way of reading.
+    if (conflict) {
+      return (
+        <div className={row}>
+          <span className={label}>{conflictText(conflict.passages)}</span>
+          <Button variant="ghost" onClick={act(compare)}>Compare</Button>
+          {keep}
         </div>
       );
     }
@@ -676,27 +683,5 @@ function VersionBadge({ path, version }: { path: string; version: number }) {
       </PopoverContent>
       )}
     </Popover>
-  );
-}
-
-/** Save found the file changed on disk since your first unsaved edit: never a silent overwrite. */
-function ConflictDialog() {
-  const conflict = useStore((s) => s.conflict);
-  const viewing = useStore((s) => !!s.view);
-  const n = useNames();
-  return (
-    <Dialog open={!!conflict && !viewing} onOpenChange={(o) => { if (!o) set({ conflict: null }); }}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{n.who} changed this file</DialogTitle>
-          {conflict?.at && <DialogDescription>{when(conflict.at)}</DialogDescription>}
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="ghost" onClick={compare}>Compare</Button>
-          <Button variant="outline" onClick={discard}>Keep {n.agent}'s</Button>
-          <Button onClick={() => void saveFile(conflict?.hash)}>Save mine</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

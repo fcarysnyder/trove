@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a folder, when the agent changes a file you have unsaved edits in, its changes now appear right away with yours kept, and Save writes both. Only when you both changed the same passage does Trove ask, and only about that passage.
+
 ## [0.13.0] - 2026-12-17
 
 Say "open in Trove" and Claude opens the docs it just wrote in the desktop app, without pulling Trove in front of your work.
