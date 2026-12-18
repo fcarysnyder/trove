@@ -2,13 +2,13 @@
 // drafts, edits and sending. Components call these; they read and write the store.
 import { openError } from '@/lib/openError';
 import type { ActivityResponse, BlockEdit, CommentKind, DocKind, Draft, DraftsResponse, FileResponse, FileRow, FilesResponse, GitInfo, MessageBody, Recent, SendBody, Settings, SourceInfo, UnsavedEdit, Version, VersionText } from '@trove/core/types';
-import { blocks, splice } from '@trove/core/anchor';
+import { blocks, merge3, splice } from '@trove/core/anchor';
 import { toast } from 'sonner';
 import { api, ApiError, optional } from '@/lib/api';
 import { passes, normalizeOff, type FilterKey } from '@/lib/filter';
 import { inFolders, stepFrom } from '@/lib/status';
 import { save } from '@/lib/storage';
-import { kindOf } from '@/lib/text';
+import { kindOf, plural } from '@/lib/text';
 import { get, isFolder, set, type State } from './store';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -75,22 +75,25 @@ export async function open(path: string) {
 /** The open file as the server last sent it; `current` is what the page shows of it. */
 let disk: FileResponse | null = null;
 
-/** What the page shows of `file`: a version or Compare, read-only with Show new marks against its base; else a folder's unsaved text; else the disk's. */
+/** What the page shows of `file`: a version or Compare, read-only with Show new marks against its base; else a folder's unsaved text (my side of a conflict, read-only until a side is chosen: an edit on top could not tell the agent's merged changes from mine); else the disk's. */
 function compose(file: FileResponse, s: State): NonNullable<State['current']> {
   const view = s.view?.path === file.path ? s.view : null;
-  const text = view?.text ?? (isFolder(s) ? s.unsaved[file.path]?.text : undefined) ?? file.text;
-  return { ...file, kind: kindOf(file.path, file.kind), text, ...(view ? { base: view.base, since: null, locked: true } : {}) };
+  const conflict = isFolder(s) ? s.conflict : null;
+  const text = view?.text ?? conflict?.mine ?? (isFolder(s) ? s.unsaved[file.path]?.text : undefined) ?? file.text;
+  return { ...file, kind: kindOf(file.path, file.kind), text, ...(view ? { base: view.base, since: null, locked: true } : conflict ? { locked: true } : {}) };
 }
 
 export function show(file: FileResponse) {
   disk = file;
+  const conflict = rebase(file);
   const s = get();
   const same = file.path === s.current?.path;
-  const view = same ? s.view : null;
+  // Compare follows the agent's latest text.
+  const view = !same ? null : s.view?.n === null ? conflict && { ...s.view, text: conflict.theirs, base: conflict.mine } : s.view;
   set({
-    current: compose(file, { ...s, view }),
+    current: compose(file, { ...s, view, conflict }),
     view,
-    conflict: same ? s.conflict : null,
+    conflict,
     editing: null,
     pick: null,
     // A composer belongs to the file it was opened on.
@@ -331,6 +334,37 @@ function keep(path: string, text: string) {
 }
 const reshow = () => { if (disk) show(disk); };
 
+/** `text` as unsaved edits on `file` as it is on disk; the disk's own text is no edit. */
+const onto = (text: string, file: FileResponse): UnsavedEdit | null => (text === file.text ? null : { text, base: file.hash, was: file.text });
+
+/**
+ * Every disk copy of a file reaches the page through show(), so this is where a folder's unsaved edits catch up with a
+ * change someone else wrote under them (the agent, on refresh, on open, after a restart, or in Save's race): merged
+ * against the text they were edited from, both sides kept. Passages both changed differently wait on the footer's
+ * choice, with the buffer left on its old base so Save can't write over them. A locked file waits for its release.
+ */
+function rebase(file: FileResponse): State['conflict'] {
+  const s = get();
+  const buf = isFolder(s) ? s.unsaved[file.path] : undefined;
+  if (!buf || buf.base === file.hash || file.locked) return null;
+  const m = merge3(buf.was, buf.text, file.text, kindOf(file.path, file.kind));
+  if (m.conflicts) return { mine: m.mine, theirs: m.theirs, passages: m.conflicts, was: file.text };
+  setUnsaved(file.path, onto(m.mine, file));
+  return null;
+}
+
+/** The footer's label for a conflict, and what Save says while one waits. */
+export const conflictText = (passages: number) => `${plural(passages, 'passage')} changed by both`;
+
+/** The footer's choice for the passages both sides changed; everything else is already merged, and stays unsaved until Save. */
+export function resolve(side: 'mine' | 'theirs') {
+  const { current, conflict } = get();
+  if (!current || !conflict || disk?.path !== current.path) return;
+  setUnsaved(current.path, onto(conflict[side], disk));
+  set({ view: null, conflict: null });
+  reshow();
+}
+
 /** The blocks of `text` that `base` lacks (markdown), else the whole file as one. */
 export function unsavedBlocks(text: string, base: string, kind: DocKind): number[] {
   if (kind !== 'markdown') return text === base ? [] : [0];
@@ -338,25 +372,28 @@ export function unsavedBlocks(text: string, base: string, kind: DocKind): number
   return blocks(text).flatMap((b, i) => (old.has(b.raw.trimEnd()) ? [] : [i]));
 }
 
-/** Write the open file's unsaved text, hash-checked against the disk it was based on (`hash`: Save mine, over the agent's). Changed since: the conflict dialog. */
-export async function saveFile(hash?: string) {
-  const { current, unsaved } = get();
+/** Write the open file's unsaved text, hash-checked against the disk it was based on. Changed since the last poll: merged as on refresh, then saved again unless passages conflict. */
+export async function saveFile(again = true) {
+  const { current, unsaved, conflict } = get();
   const buf = current && unsaved[current.path];
   if (!current || !buf) return;
-  const q = `path=${encodeURIComponent(current.path)}`;
+  if (conflict) return void toast(conflictText(conflict.passages));
   try {
-    await api('save', { path: current.path, hash: hash ?? buf.base, raw: buf.text });
+    await api('save', { path: current.path, hash: buf.base, raw: buf.text });
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 409 && e.hash)) return void toast(errText(e));
-    const [theirs, versions] = await Promise.all([api<FileResponse>(`file?${q}`), api<Version[]>(`versions?${q}`).catch(() => [])]);
-    set({ conflict: { text: theirs.text, hash: theirs.hash, at: versions.find((v) => v.by === 'agent')?.at ?? null }, view: null });
+    const fresh = await api<FileResponse>(`file?path=${encodeURIComponent(current.path)}`).catch(() => null);
+    if (!fresh || fresh.path !== get().current?.path) return;
+    set({ view: null });
+    show(fresh);
+    if (again || get().conflict) await saveFile(false); // a conflict says so instead
     return;
   }
   set({ unsaved: Object.fromEntries(Object.entries(get().unsaved).filter(([p]) => p !== current.path)), view: null, conflict: null }); // the server cleared its copy
   await open(current.path);
 }
 
-/** Don't save, or Keep the agent's: drop the open file's unsaved edits. */
+/** Don't save: drop the open file's unsaved edits. */
 export function discard() {
   const { current } = get();
   if (current) setUnsaved(current.path, null);
@@ -364,12 +401,11 @@ export function discard() {
   reshow();
 }
 
-/** The agent's text, marked against yours, read-only; the rail keeps Keep theirs and Save mine. */
+/** The agent's side of the conflicting passages, marked against yours, read-only; the footer keeps the choice. */
 export function compare() {
-  const { current, conflict, unsaved } = get();
-  const buf = current && unsaved[current.path];
-  if (!current || !conflict || !buf) return;
-  set({ view: { path: current.path, n: null, text: conflict.text, base: buf.text } });
+  const { current, conflict } = get();
+  if (!current || !conflict) return;
+  set({ view: { path: current.path, n: null, text: conflict.theirs, base: conflict.mine } });
   reshow();
 }
 

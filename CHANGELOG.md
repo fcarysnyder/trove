@@ -9,6 +9,10 @@ summary paragraph and sections are what readers see there.
 
 ## [Unreleased]
 
+### Fixed
+
+- In a folder, when the agent changes a file you have unsaved edits in, its changes now appear right away with yours kept, and Save writes both. Only when you both changed the same passage does Trove ask, and only about that passage.
+
 ## [0.13.1] - 2026-12-17
 
 "Connect your agents" now shows once per install instead of in every window without an agent.

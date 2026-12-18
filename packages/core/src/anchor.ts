@@ -188,6 +188,74 @@ export function subtractSpans(a: Span[], b: Span[]): Span[] {
   return out;
 }
 
+export interface Merge { mine: string; theirs: string; conflicts: number }
+
+/**
+ * Three-way merge of two edits of `base`: markdown by block, anything else by line. A passage only one side changed,
+ * or both changed alike, takes that change. A passage both changed differently is a conflict: `mine` holds my side of
+ * each, `theirs` theirs, and everything else is the same in both, so without conflicts mine === theirs.
+ */
+export function merge3(base: string, mine: string, theirs: string, kind: string): Merge {
+  const md = kind === 'markdown';
+  const split = (s: string) => (md ? blocks(s).map((b) => b.raw) : s.match(/[^\n]*\n|[^\n]+$/g) ?? []);
+  const key = md ? (u: string) => u.trimEnd() : (u: string) => u.replace(/\r?\n$/, '');
+  // The end of each text is set aside, so its last unit carries a separator like any other, and merged like the rest.
+  const tail = (s: string) => (/\s*$/.exec(s) as RegExpExecArray)[0];
+  const [b, m, t] = [base, mine, theirs].map((s) => split(s.trimEnd() + (md ? '\n\n' : '\n')));
+  // Each side's own copy of the base units it left alone: its line ending or blank lines after may differ.
+  const own: [string[], string[]] = [[], []];
+  const hunks = (side: string[], who: 0 | 1) => {
+    // Common ends trimmed first: the LCS table is n·m, and most edits are small.
+    let p = 0, q = 0;
+    while (p < b.length && p < side.length && key(b[p]) === key(side[p])) p++;
+    while (q < b.length - p && q < side.length - p && key(b[b.length - 1 - q]) === key(side[side.length - 1 - q])) q++;
+    const out: { s: number; e: number; rep: string[]; who: 0 | 1 }[] = [];
+    let i = 0, j = 0;
+    const pairs = [...Array.from({ length: p }, (_, x) => [x, x]), ...lcs(b.slice(p, b.length - q).map(key), side.slice(p, side.length - q).map(key)).map(([x, y]) => [x + p, y + p]),
+      ...Array.from({ length: q }, (_, x) => [b.length - q + x, side.length - q + x]), [b.length, side.length]];
+    for (const [pi, pj] of pairs) {
+      // A run of units rewritten one for one is one hunk each, so neighbouring edits by the two sides don't collide.
+      if (pi - i === pj - j) for (let x = 0; x < pi - i; x++) out.push({ s: i + x, e: i + x + 1, rep: [side[j + x]], who });
+      else out.push({ s: i, e: pi, rep: side.slice(j, pj), who });
+      if (pi < b.length) own[who][pi] = side[pj];
+      [i, j] = [pi + 1, pj + 1];
+    }
+    return out;
+  };
+  // Hunks overlap when their base ranges cross, or both insert at one point; touching ones merge in order.
+  const all = [...hunks(m, 0), ...hunks(t, 1)].sort((x, y) => x.s - y.s || x.e - y.e);
+  const out: [string[], string[]] = [[], []];
+  let at = 0, conflicts = 0;
+  // Left alone by both: the copy of whichever side changed what follows it, so with one side unchanged the merge is the other, byte for byte.
+  const keep = (to: number) => { for (; at < to; at++) out.forEach((o) => o.push(own[0][at] !== b[at] ? own[0][at] : own[1][at])); };
+  for (let k = 0; k < all.length;) {
+    const group = [all[k++]];
+    let e = group[0].e;
+    while (k < all.length && (all[k].s < e || (all[k].s === group[0].s && all[k].e === all[k].s && e === group[0].s))) e = Math.max(e, group[group.push(all[k++]) - 1].e);
+    keep(group[0].s);
+    // Each side's text over the group's base range.
+    const sides = ([0, 1] as const).map((who) => {
+      const r: string[] = [];
+      let i = group[0].s;
+      for (const h of group.filter((h) => h.who === who)) r.push(...own[who].slice(i, h.s), ...h.rep), (i = h.e);
+      return r.concat(own[who].slice(i, e));
+    });
+    const only = group.every((h) => h.who === group[0].who);
+    const same = sides[0].length === sides[1].length && sides[0].every((u, i) => key(u) === key(sides[1][i])); // unit by unit: joined, a blank line equals none
+    if (only || same) out.forEach((o) => o.push(...sides[only ? group[0].who : 0]));
+    else (out[0].push(...sides[0]), out[1].push(...sides[1]), conflicts++);
+    at = e;
+  }
+  keep(b.length);
+  const end = tail(theirs) !== tail(base) ? tail(theirs) : tail(mine);
+  const join = (u: string[]) => {
+    // Blocks from different texts can run together where no blank line parted them (a paragraph into the next): then each gets one.
+    const parted = md && blocks(u.join('')).length !== u.length ? u.map((x) => x.replace(/\s*$/, '\n\n')) : u;
+    return parted.join('').trimEnd() + end;
+  };
+  return { mine: join(out[0]), theirs: join(out[1]), conflicts };
+}
+
 const similarity = (a: string, b: string) => {
   const ops = wordDiff(a, b);
   const len = (op: string) => ops.reduce((n, o) => n + (o.op === op ? o.text.length : 0), 0);
